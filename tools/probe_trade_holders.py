@@ -13,7 +13,7 @@ appears, and two sample values. Read-only, manual, about twenty requests, prints
 import json, os, sys
 from collections import Counter, defaultdict
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from collector import GATEWAY, Client, CollectionError, ApiError, page_data
+from collector import OFFICIAL, Client, CollectionError, ApiError, page_data, COMMODITY_TRADE_TYPE
 
 GOODS = ("limestone", "oil", "paper", "iron", "concrete", "steel")
 PAGES = 3
@@ -26,14 +26,14 @@ def main():
     if not key:
         print("WARERA_API_KEY is not set", file=sys.stderr)
         return 2
-    client = Client(GATEWAY, key, max_seconds=200)
+    # The official base: the Gateway has answered 500 to this procedure since 2026-10-16.
+    client = Client(OFFICIAL, key, max_seconds=200)
     keysets, extra, samples, types, total = Counter(), Counter(), defaultdict(list), Counter(), 0
     for good in GOODS:
         cursor = None
         for _ in range(PAGES):
-            # itemCode with transactionType answers nothing at all, so filter by item only
-            # and keep the market trades here.
-            params = {"limit": 100, "itemCode": good}
+            # The same shape the collector sends every run.
+            params = {"limit": 100, "itemCode": good, "transactionType": COMMODITY_TRADE_TYPE}
             if cursor:
                 params["cursor"] = cursor
             try:
