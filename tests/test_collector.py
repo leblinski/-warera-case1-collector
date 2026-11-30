@@ -561,6 +561,33 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(sale['time_on_market_seconds'], 7200)
         self.assertIsNone(c.commodity_sale(trade(on_market=None), 'steel')['time_on_market_seconds'])
 
+    def test_a_fill_says_whom_each_side_traded_for(self):
+        """An official buying for the treasury is not buying for themselves."""
+        row = trade()
+        row['buyerCountryId'] = 'country-1'
+        row['sellerMuId'] = 'mu-7'
+        sale = c.commodity_sale(row, 'steel')
+        self.assertEqual(sale['buyer_for'], 'c:country-1')
+        self.assertEqual(sale['seller_for'], 'm:mu-7')
+        party = trade()
+        party['sellerPartyId'] = 'party-2'
+        self.assertEqual(c.commodity_sale(party, 'steel')['seller_for'], 'p:party-2')
+        own = c.commodity_sale(trade(), 'steel')
+        self.assertIsNone(own['buyer_for'])
+        self.assertIsNone(own['seller_for'])
+
+    def test_published_fills_carry_whom_each_side_traded_for(self):
+        """Personal is null; a fill cached before the field existed is "?", not personal."""
+        fresh = dict(c.commodity_sale(trade(), 'steel'), buyer_for='c:country-1')
+        old = {k: v for k, v in c.commodity_sale(trade('old', hours=3), 'steel').items()
+               if k not in ('buyer_for', 'seller_for')}
+        shard = c.build_trades('steel', {'name': 'Steel', 'trades': [fresh, old]},
+                               {'generated_at': c.stamp(NOW)})
+        ix = {name: i for i, name in enumerate(shard['columns'])}
+        by_time = sorted(shard['sales'], key=lambda r: r[ix['sold_at']])
+        self.assertEqual((by_time[0][ix['seller_for']], by_time[0][ix['buyer_for']]), ('?', '?'))
+        self.assertEqual((by_time[1][ix['seller_for']], by_time[1][ix['buyer_for']]), (None, 'c:country-1'))
+
     def test_commodity_trades_stop_at_known_history_and_prune_the_expired(self):
         previous = {'trades': [{'id': 'steel-new', 'sold_at': c.stamp(NOW - timedelta(hours=1)),
                                 'unit_price': 1.7, 'quantity': 10, 'time_on_market_seconds': 60}]}
@@ -584,9 +611,11 @@ class CollectorTests(unittest.TestCase):
                              len(c.COMMODITIES))
         self.assertEqual(shard['columns'],
                          ['unit_price', 'sold_at', 'quantity', 'seconds_on_market',
-                          'seller_id', 'buyer_id'])
+                          'seller_id', 'buyer_id', 'seller_for', 'buyer_for'])
         self.assertEqual(len(shard['sales']), 1)
-        price, sold_at, quantity, waited, seller, buyer = shard['sales'][0]
+        price, sold_at, quantity, waited, seller, buyer, seller_for, buyer_for = shard['sales'][0]
+        # Both traded for themselves in the fixture.
+        self.assertEqual((seller_for, buyer_for), (None, None))
         self.assertAlmostEqual(price, 204.24 / 115)
         self.assertEqual(quantity, 115)
         self.assertEqual(waited, 60)

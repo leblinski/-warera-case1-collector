@@ -824,6 +824,22 @@ def normalize_book(payload, code):
             "best_ask": number(sells[0]["price"]) if sells else None, "raw": payload}
 
 
+# A trade made by an official for a body they act for names that body beside the player:
+# buyerCountryId, sellerMuId and so on. Measured on 1,800 fills of six goods, a quarter were
+# bought for a country or a military unit. Without this the Positions page counted a
+# minister's purchases for the treasury as their own, and priced their stock off them.
+ACTING_FOR = (("Country", "c"), ("Mu", "m"), ("Party", "p"))
+
+
+def acting_for(raw, side):
+    """Whom one side of a fill traded for: "c:<id>", "m:<id>", "p:<id>", or None for themselves."""
+    for field, tag in ACTING_FOR:
+        body = raw.get(f"{side}{field}Id")
+        if isinstance(body, str) and body:
+            return f"{tag}:{body}"
+    return None
+
+
 def commodity_sale(raw, code):
     """One market fill of a commodity, or None for anything else.
 
@@ -856,7 +872,8 @@ def commodity_sale(raw, code):
             on_market = int(seconds)
     return {"id": txid, "sold_at": stamp(sold), "unit_price": money / quantity,
             "quantity": quantity, "time_on_market_seconds": on_market,
-            "seller_id": raw.get("sellerId"), "buyer_id": raw.get("buyerId")}
+            "seller_id": raw.get("sellerId"), "buyer_id": raw.get("buyerId"),
+            "seller_for": acting_for(raw, "seller"), "buyer_for": acting_for(raw, "buyer")}
 
 
 def collect_commodity_trades(client, code, previous, now, max_pages=COMMODITY_TRADE_PAGES):
@@ -1187,15 +1204,19 @@ def build_trades(code, row, payload):
     carries them.
     """
     rows = [[t["unit_price"], epoch(t["sold_at"]), t["quantity"], t["time_on_market_seconds"],
-             t.get("seller_id"), t.get("buyer_id")]
+             t.get("seller_id"), t.get("buyer_id"),
+             t.get("seller_for", "?"), t.get("buyer_for", "?")]
             for t in row.get("trades", [])]
     rows.sort(key=lambda r: (r[1], r[0]))
     return {"item_code": code, "name": row["name"], "generated_at": payload["generated_at"],
             "status": row.get("trades_status", "error"),
             "trades_fetched_at": row.get("trades_fetched_at"),
             "retention_hours": RETENTION_HOURS,
+            # seller_for / buyer_for: whom that side traded for - "c:<country>", "m:<military
+            # unit>", "p:<party>" - or null for themselves. Fills kept from before the field
+            # existed carry "?" until they age out of the retention window.
             "columns": ["unit_price", "sold_at", "quantity", "seconds_on_market",
-                        "seller_id", "buyer_id"],
+                        "seller_id", "buyer_id", "seller_for", "buyer_for"],
             "sales": rows}
 
 
