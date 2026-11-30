@@ -31,7 +31,9 @@ def main():
     for good in GOODS:
         cursor = None
         for _ in range(PAGES):
-            params = {"limit": 100, "itemCode": good, "transactionType": "trading"}
+            # itemCode with transactionType answers nothing at all, so filter by item only
+            # and keep the market trades here.
+            params = {"limit": 100, "itemCode": good}
             if cursor:
                 params["cursor"] = cursor
             try:
@@ -40,6 +42,8 @@ def main():
                 print(f"  {good}: REJECTED: {str(exc)[:110]}")
                 break
             for r in rows:
+                if r.get("transactionType") != "trading":
+                    continue
                 total += 1
                 types[r.get("transactionType")] += 1
                 keysets[tuple(sorted(r))] += 1
@@ -52,6 +56,8 @@ def main():
                         samples[k].append(json.dumps(v, separators=(",", ":"))[:120])
             if not cursor:
                 break
+    if not total:
+        print("No trades read - nothing below means anything.")
     print(f"{total} trades read across {', '.join(GOODS)}; transactionType {dict(types)}\n")
     print("Distinct field sets:")
     for ks, n in keysets.most_common():
