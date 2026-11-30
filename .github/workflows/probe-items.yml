@@ -26,6 +26,6 @@ jobs:
           set -o pipefail
           {
             echo '```'
-            python tools/probe_trade_holders.py
+            python tools/probe_items.py
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
