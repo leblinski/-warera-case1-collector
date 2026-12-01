@@ -1023,6 +1023,34 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(merged['sale_count'], len(day['sales']))
         self.assertEqual({r[-1] for r in merged['sales']}, {r[-1] for r in day['sales']})
 
+    def test_the_archive_keeps_whom_each_side_traded_for(self):
+        """A week on, the archive was the only record of a fill and it had forgotten which
+        side was a treasury's. The labels ride along; the id keeps its place so old rows
+        still join."""
+        payload, yesterday = self.aged_payload()
+        trades = [t for row in payload['commodities'].values() for t in row.get('trades') or []]
+        trades[0]['seller_for'], trades[0]['buyer_for'] = None, 'c:fixture-country'
+        for t in trades[1:]:
+            t.pop('seller_for', None); t.pop('buyer_for', None)
+        day = c.build_trade_archive(payload, NOW)[yesterday]
+        cols = day['columns']
+        self.assertEqual(cols.index('id'), c.ARCHIVE_ID)
+        by_id = {r[c.ARCHIVE_ID]: r for r in day['sales']}
+        first = by_id[trades[0]['id']]
+        self.assertIsNone(first[cols.index('seller_for')])
+        self.assertEqual(first[cols.index('buyer_for')], 'c:fixture-country')
+        if len(trades) > 1:
+            self.assertEqual(by_id[trades[1]['id']][cols.index('buyer_for')], '?')
+        # A day written before the labels existed gains them, and keeps them when a later
+        # run only knows "?".
+        old = dict(day, sales=[r[:8] for r in day['sales']], columns=list(c.TRADE_ARCHIVE_COLUMNS[:8]))
+        merged = c.merge_trade_days(old, day)
+        self.assertEqual({r[c.ARCHIVE_ID]: r for r in merged['sales']}[trades[0]['id']][c.ARCHIVE_BUYER_FOR], 'c:fixture-country')
+        unknown = dict(day, sales=[r[:8] + ['?', '?'] for r in day['sales']])
+        kept = c.merge_trade_days(merged, unknown)
+        self.assertEqual({r[c.ARCHIVE_ID]: r for r in kept['sales']}[trades[0]['id']][c.ARCHIVE_BUYER_FOR], 'c:fixture-country')
+        self.assertEqual(kept['columns'], list(c.TRADE_ARCHIVE_COLUMNS))
+
     def test_a_flaky_book_on_a_supplementary_commodity_does_not_redden_the_run(self):
         """With three commodities a failed book was worth a red run. With twenty-three one
         of them fails most runs, and a signal that cries every run stops being read."""

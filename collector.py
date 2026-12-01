@@ -1351,7 +1351,14 @@ def build_flow(payload, now=None):
 
 
 TRADE_ARCHIVE_COLUMNS = ("item", "unit_price", "second_of_day", "quantity",
-                         "seconds_on_market", "seller", "buyer", "id")
+                         "seconds_on_market", "seller", "buyer", "id",
+                         "seller_for", "buyer_for")
+# The id stays in its old place so rows written before the last two columns existed still
+# join on it. seller_for / buyer_for are whom that side traded for - "c:<country>",
+# "m:<military unit>", "p:<party>" - or null for themselves, exactly as in the trade shards;
+# "?" means the fill was collected before the game's labels were (30 Nov 2026, 17:26 UTC).
+# Without them the archive forgot, a week on, which fills were a treasury's.
+ARCHIVE_ID, ARCHIVE_SELLER_FOR, ARCHIVE_BUYER_FOR = 7, 8, 9
 
 
 def build_trade_archive(payload, now):
@@ -1393,7 +1400,7 @@ def build_trade_archive(payload, now):
                     "sales": [[slot[code], t["unit_price"], second, t["quantity"],
                                t.get("time_on_market_seconds"),
                                seat.get(t.get("seller_id"), -1), seat.get(t.get("buyer_id"), -1),
-                               t["id"]]
+                               t["id"], t.get("seller_for", "?"), t.get("buyer_for", "?")]
                               for code, second, t in placed]}
     return out
 
@@ -1425,12 +1432,20 @@ def merge_trade_days(existing, fresh):
     def expand(record):
         items, users = record.get("items", []), record.get("users", [])
         for row in record.get("sales", []):
-            yield row[-1], (items[row[0]] if 0 <= row[0] < len(items) else None,
-                            row[1], row[2], row[3], row[4],
-                            users[row[5]] if 0 <= row[5] < len(users) else None,
-                            users[row[6]] if 0 <= row[6] < len(users) else None)
+            labels = row[ARCHIVE_SELLER_FOR:ARCHIVE_BUYER_FOR + 1] if len(row) > ARCHIVE_BUYER_FOR else ["?", "?"]
+            yield row[ARCHIVE_ID], (items[row[0]] if 0 <= row[0] < len(items) else None,
+                                    row[1], row[2], row[3], row[4],
+                                    users[row[5]] if 0 <= row[5] < len(users) else None,
+                                    users[row[6]] if 0 <= row[6] < len(users) else None,
+                                    labels[0], labels[1])
     joined = dict(expand(existing))
-    joined.update(dict(expand(fresh)))
+    # A label once known is kept: a later run whose cached copy predates the labels says "?"
+    # about a fill an earlier run had already labelled.
+    for key, row in expand(fresh):
+        old = joined.get(key)
+        if old:
+            row = row[:7] + tuple(new if new != "?" else was for new, was in zip(row[7:], old[7:]))
+        joined[key] = row
     rows = sorted(joined.items(), key=lambda pair: (pair[1][2], pair[0]))
     items = sorted({r[0] for _, r in rows if r[0]})
     users = sorted({u for _, r in rows for u in (r[5], r[6]) if u})
@@ -1439,7 +1454,7 @@ def merge_trade_days(existing, fresh):
     return {"schema_version": SCHEMA_VERSION, "date": fresh["date"], "sale_count": len(rows),
             "items": items, "users": users, "columns": list(TRADE_ARCHIVE_COLUMNS),
             "sales": [[slot.get(r[0], -1), r[1], r[2], r[3], r[4],
-                       seat.get(r[5], -1), seat.get(r[6], -1), key] for key, r in rows]}
+                       seat.get(r[5], -1), seat.get(r[6], -1), key, r[7], r[8]] for key, r in rows]}
 
 
 def build_users(payload):
