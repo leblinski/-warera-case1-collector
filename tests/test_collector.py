@@ -1051,6 +1051,33 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual({r[c.ARCHIVE_ID]: r for r in kept['sales']}[trades[0]['id']][c.ARCHIVE_BUYER_FOR], 'c:fixture-country')
         self.assertEqual(kept['columns'], list(c.TRADE_ARCHIVE_COLUMNS))
 
+    def test_hourly_bars_are_open_high_low_close_and_volume(self):
+        h = 1_790_000_000 - 1_790_000_000 % 3600
+        bars = c.bars_from_fills([(h + 50, 2.0, 10), (h + 10, 1.0, 5), (h + 30, 3.0, 1),
+                                  (h + 3600 + 5, 2.5, 4), (h + 20, 0, 99)])
+        self.assertEqual(bars[0], [h, 1.0, 3.0, 1.0, 2.0, 16, 28.0, 3])
+        self.assertEqual(bars[1], [h + 3600, 2.5, 2.5, 2.5, 2.5, 4, 10.0, 1])
+
+    def test_candles_join_the_archive_to_today(self):
+        """Archived days become bars once and are kept; today's fills come from the cache, so
+        the chart runs from the first archived day to the latest run."""
+        payload, yesterday = self.aged_payload()
+        code, row = next((k, r) for k, r in payload['commodities'].items() if r.get('trades'))
+        today = dict(row['trades'][0], id='today-fill', sold_at=c.stamp(NOW - timedelta(minutes=5)), unit_price=9.0)
+        row['trades'].append(today)
+        with tempfile.TemporaryDirectory() as tmp:
+            c.write_trade_archive(payload, tmp, NOW)
+            self.assertEqual(c.write_candle_days(tmp, NOW), 1)
+            self.assertTrue((Path(tmp) / 'candles' / f'{yesterday}.json').exists())
+            self.assertEqual(c.write_candle_days(tmp, NOW), 0)
+            out = c.build_candles(payload, tmp, NOW)
+            bars = out[code]['bars']
+            self.assertEqual(out[code]['columns'], list(c.CANDLE_COLUMNS))
+            days = {datetime.fromtimestamp(b[0], timezone.utc).date().isoformat() for b in bars}
+            self.assertEqual(days, {yesterday, NOW.date().isoformat()})
+            self.assertEqual(bars[-1][4], 9.0)
+            self.assertEqual([b[0] for b in bars], sorted({b[0] for b in bars}))
+
     def test_a_flaky_book_on_a_supplementary_commodity_does_not_redden_the_run(self):
         """With three commodities a failed book was worth a red run. With twenty-three one
         of them fails most runs, and a signal that cries every run stops being read."""
