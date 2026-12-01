@@ -24,6 +24,7 @@ import crafters
 import traders
 import updates
 import valuation
+import wealth
 
 ROOT = Path(__file__).resolve().parent
 GATEWAY = "https://gateway.warerastats.io/trpc"
@@ -2354,6 +2355,11 @@ def main(argv=None):
             files += traders.write_traders(args.public_dir, args.archive_dir, output, when)
         except Exception as exc:  # the trader tables are extra; the market must still publish
             print(f"Trader tables skipped: {exc}", flush=True)
+        try:  # after the trader and crafter files, which say whose wealth to keep
+            files += wealth.write_wealth(lambda proc, params: client.call(proc, params, attempts=1),
+                                         args.public_dir, args.archive_dir, when)
+        except Exception as exc:
+            print(f"Wealth skipped: {exc}", flush=True)
         try:
             files += updates.write_updates(args.public_dir, args.archive_dir, when)
         except Exception as exc:  # watching the news must never cost a run
