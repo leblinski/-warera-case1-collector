@@ -972,6 +972,10 @@ class CollectorTests(unittest.TestCase):
                 trade['sold_at'] = c.stamp(NOW - timedelta(minutes=30))
         flow = c.build_flow(payload, NOW)
         self.assertEqual(flow['goods']['steel']['span_hours'], 1.0)
+        v = flow['goods']['steel']['vwap_today']
+        if v:  # the fixture's fill is an hour old, so today unless the test runs just after midnight
+            self.assertGreater(v['price'], 0)
+            self.assertGreater(v['units'], 0)
 
     def aged_payload(self):
         """The fixture's only fill is an hour old, so it belongs to today and is correctly

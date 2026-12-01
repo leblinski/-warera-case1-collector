@@ -1309,6 +1309,13 @@ def build_flow(payload, now=None):
                                    "fills": len(slice_)}
         # Against the history actually held: a good first collected an hour ago has an hour
         # of rows, and dividing those by forty-eight would read as a market on fire.
+        # Today's VWAP, from 00:00 UTC: the reference the page's Setup reading measures the
+        # price against (with the book's lean, the one pairing that held in both halves).
+        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        today = [r for r in mine if r["t"] >= midnight]
+        today_units = sum(r["qty"] for r in today)
+        vwap_today = ({"price": round(sum(r["gold"] for r in today) / today_units, 6), "units": today_units,
+                       "fills": len(today)} if today_units else None)
         oldest = min((r["t"] for r in mine), default=now)
         span = max(1.0, min(float(max(FLOW_WINDOWS)), (now - oldest).total_seconds() / 3600))
         share = {}
@@ -1329,6 +1336,7 @@ def build_flow(payload, now=None):
                        "bid_levels": len({o["price"] for o in (book.get("buy_orders") or [])}),
                        "ask_levels": len({o["price"] for o in (book.get("sell_orders") or [])}),
                        "span_hours": round(span, 2), "windows": windows, "whales": share,
+                       "vwap_today": vwap_today,
                        # When these velocity numbers were last measured, which is not when
                        # this file was written. Prices and the book are re-read every run;
                        # fills are read a few items at a time in rotation, so a good's
