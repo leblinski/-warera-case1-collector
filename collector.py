@@ -20,6 +20,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import crafters
 import traders
 import updates
 import valuation
@@ -2345,6 +2346,10 @@ def main(argv=None):
             files += 1
         files += days
         files += write_supply(args.public_dir, args.output.parent, when)
+        try:
+            files += crafters.write_crafters(args.public_dir, output, when)
+        except Exception as exc:  # extra, like the trader tables
+            print(f"Crafter table skipped: {exc}", flush=True)
         try:
             files += traders.write_traders(args.public_dir, args.archive_dir, output, when)
         except Exception as exc:  # the trader tables are extra; the market must still publish
