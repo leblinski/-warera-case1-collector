@@ -203,13 +203,15 @@ def from_payload(payload, since):
                 add_trade(days[ts.date().isoformat()], good, float(t["quantity"]), float(t["unit_price"]), t.get("buyer_id"),
                           t.get("seller_id"), t.get("buyer_for", "?"), t.get("seller_for", "?"))
     for code, cat in payload.get("categories", {}).items():
-        tier, slot = cat.get("tier"), cat.get("slot")
-        if not tier or not slot:
+        # Tier and slot from the item code (boots4, sniper): the game names its tiers
+        # ('basic' ... 'mythic') rather than numbering them.
+        tier, slot = tier_slot(code)
+        if not tier:
             continue
         for t in cat.get("transactions") or []:
             ts = _ts(t["sold_at"])
             if t.get("quantity") and ts >= since:
-                add_gear(days[ts.date().isoformat()], t.get("seller_id"), int(tier), slot, float(t["money"]) / float(t["quantity"]))
+                add_gear(days[ts.date().isoformat()], t.get("seller_id"), tier, slot, float(t["money"]) / float(t["quantity"]))
     return sorted(days.items())
 
 
