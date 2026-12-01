@@ -124,8 +124,11 @@ jobs:
             # FETCH_HEAD there spent the remaining attempts on a false diagnosis.
             if git fetch origin main; then
               # Ours is one commit of append-only data on top of theirs. If it will not
-              # replay cleanly something is wrong that a retry will not fix.
-              git rebase FETCH_HEAD || { git rebase --abort || true; break; }
+              # replay cleanly something is wrong that a retry will not fix. --autostash:
+              # the run leaves files it does not commit (the rolling cache is tracked but
+              # handed on separately), and git refuses to rebase over unstaged changes -
+              # which turned every lost race into a failed run.
+              git rebase --autostash FETCH_HEAD || { git rebase --abort || true; break; }
             fi
           done
           echo 'Could not push the archive and book history. The feed was still published.'
