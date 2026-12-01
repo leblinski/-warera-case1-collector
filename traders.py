@@ -26,7 +26,22 @@ WINDOW_DAYS = 30
 MIN_SALES = 10          # a win rate needs this many judged sales
 TOP_OVERALL = 100
 TOP_PER_GOOD = 20
-FILLS_PER_TRADER = 200   # newest, per watched trader per good
+
+
+def hourly(fills):
+    """A trader's fills as hourly totals: [hour, bought, avg buy price, sold, avg sell price].
+    The whole window in a fraction of the space - a busy trader's newest 200 fills used to
+    cover only their last few hours - and each hour keeps the price it actually traded at."""
+    h = {}
+    for t, side, p, q in fills:
+        k = t - t % 3600
+        a = h.setdefault(k, [k, 0.0, 0.0, 0.0, 0.0])
+        if side == "b":
+            a[1] += q; a[2] += p * q
+        else:
+            a[3] += q; a[4] += p * q
+    return [[k, round(a[1], 2), round(a[2] / a[1], 5) if a[1] else None, round(a[3], 2), round(a[4] / a[3], 5) if a[3] else None]
+            for k, a in sorted(h.items())]
 NEW_TO_GOOD = 3         # fewer trades than this on a good in the window: "new to this good"
 PRODUCER_SHARE = 0.5    # over half of sold gold with no buy behind it
 
@@ -138,9 +153,8 @@ def build(archive_dir, payload, now):
             _row(pid, r, {"rank_overall": rank.get(pid), "bought": round(r["bq"], 3), "sold": round(r["sq"], 3),
                           "hold_q": round(r["hold_q"], 3), "hold_cost": r["hold_cost"] and round(r["hold_cost"], 6)})
             for pid, r in keep],
-            "fills_columns": ["t", "side", "price", "quantity"],
-            "fills": {pid: [[f[0], f[1], round(f[2], 4), round(f[3], 2)] for f in players[pid]["fills"][-FILLS_PER_TRADER:]]
-                      for pid in watch}}
+            "hours_columns": ["t", "bought", "buy_price", "sold", "sell_price"],
+            "hours": {pid: hourly(players[pid]["fills"]) for pid in watch}}
     return overall_feed, goods
 
 

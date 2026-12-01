@@ -42,7 +42,10 @@ class Traders(unittest.TestCase):
             self.assertTrue(by["factory"]["producer"])
             self.assertEqual(by["bob"]["bought"], 250)                         # the country buy is not his
             self.assertEqual(overall["top"][0]["id"], "alice")
-            self.assertIn("alice", goods["steel"]["fills"])
+            hours = goods["steel"]["hours"]["alice"]
+            self.assertEqual(sum(h[1] for h in hours), 120)                 # every unit she bought
+            self.assertEqual(sum(h[3] for h in hours), 120)                 # and sold
+            self.assertAlmostEqual(hours[0][2], 1.0)                           # at the price she paid
 
     def test_win_rate_needs_enough_sales(self):
         rows = [[0, 1.0, 10, 1, 0, 1, 0, "b", None, None], [0, 2.0, 20, 1, 0, 0, 1, "s", None, None]]
