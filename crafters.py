@@ -1,13 +1,21 @@
-"""What each player's steel and scrap returned: the last 7 days of crafting, per player.
+"""What each player's steel and scrap returned: crafting over the last 7 and 30 days, per player.
 
 The recipe is the Calculator's: a tier-t craft uses 6*3^(t-1) scrap and 2^(t-1) steel for a
 random piece of that tier (30% weapon, 14% each armour slot); aiming at one slot costs the
 same scrap and twice the steel. A player who bought steel and kept it, and sold gear, is
 counted as a crafter. Each piece they sold is costed as crafted: a tier where one slot is
-most of their sales (60%+, from 20 pieces) as aimed at it, otherwise as random. Steel and
-scrap are priced at what they paid over the week; if they bought less than half the scrap
-their gear needed, the rest is their own (from worn or dismantled gear) and is valued at the
-week's market price.
+most of their sales (60%+, from 20 pieces) as aimed at it, otherwise as random. Each sale uses
+up the steel and scrap they had bought, oldest first, at what they paid; what they had not
+bought - older stock, own production, scrap from worn gear - is valued at that day's market
+price. 'Own scrap' marks a crafter who bought less than half the scrap their gear needed.
+
+Countries cannot craft: steel or scrap bought for a country (labelled since 30 Nov 2026) is
+not material. Before the label, such buys cannot be told from a minister's own, which can only
+inflate their steel unused and blend into their average price - it cannot make gear sales.
+
+7 days comes from the collector's own caches. 30 days comes from the archive: each finished day
+is boiled down once to per-player totals (data/archive/crafting/<day>.json.gz, ~175 kB), and a
+run sums the last 30 of those plus today.
 
 What it cannot see: gear they crafted and still hold or have listed, and gear they bought or
 won in cases rather than crafted. The first shows as steel not yet in sold gear; the second
@@ -15,12 +23,17 @@ makes their result look worse than it was.
 """
 from __future__ import annotations
 
+import gzip
 import json
+import re
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
 WINDOW = timedelta(days=7)
+LONG_DAYS = 30
+REBUILD_DAYS = 9   # the trade archive still rewrites its last days
+SEED_DAYS = 15    # days before a window whose purchases are its starting stock
 # Crafting tiers 1-3 costs a third to a half more than the piece sells for (measured over 83
 # days), so nobody crafts them: that gear comes from cases. Only tier 4 and up counts as crafted.
 MIN_TIER = 4
@@ -43,70 +56,249 @@ def _ts(v):
     return datetime.fromisoformat(v.replace("Z", "+00:00"))
 
 
-def build(payload, now):
-    since = now - WINDOW
-    mats = defaultdict(lambda: {"steel": [0.0, 0.0], "scraps": [0.0, 0.0], "steel_sold": 0.0, "scraps_sold": 0.0})
-    market = {"steel": [0.0, 0.0], "scraps": [0.0, 0.0]}
+WEAPON = {"knife": 1, "gun": 2, "rifle": 3, "sniper": 4, "tank": 5, "jet": 6}
+
+
+def tier_slot(code):
+    if code in WEAPON:
+        return WEAPON[code], "weapon"
+    m = re.match(r"^([a-z]+)(\d)$", code)
+    return (int(m.group(2)), m.group(1)) if m else (None, None)
+
+
+def _new():
+    return {"market": {"steel": [0.0, 0.0], "scraps": [0.0, 0.0]}, "players": {}}
+
+
+def _player(agg, pid):
+    return agg["players"].setdefault(pid, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, {}])   # steel q,g  scrap q,g  steel sold  scrap sold  gear
+
+
+def add_trade(agg, good, q, p, buyer, seller, buyer_for="?", seller_for="?"):
+    mk = agg["market"][good]; mk[0] += q; mk[1] += q * p
+    o = 0 if good == "steel" else 2
+    if buyer and buyer != seller and _personal(buyer_for):
+        r = _player(agg, buyer); r[o] += q; r[o + 1] += q * p
+    if seller and buyer != seller and _personal(seller_for):
+        _player(agg, seller)[4 + o // 2] += q
+
+
+def add_gear(agg, seller, tier, slot, price):
+    if not seller or not tier or tier < MIN_TIER:
+        return
+    g = _player(agg, seller)[6].setdefault(str(tier), {}).setdefault(slot, [0, 0.0])
+    g[0] += 1; g[1] += price
+
+
+def merge(into, other):
     for good in ("steel", "scraps"):
-        for t in (payload.get("commodities", {}).get(good, {}).get("trades") or []):
-            if _ts(t["sold_at"]) < since:
-                continue
-            q, p = float(t["quantity"]), float(t["unit_price"])
-            market[good][0] += q; market[good][1] += q * p
-            b, s = t.get("buyer_id"), t.get("seller_id")
-            if b and b != s and _personal(t.get("buyer_for", "?")):
-                m = mats[b][good]; m[0] += q; m[1] += q * p
-            if s and b != s and _personal(t.get("seller_for", "?")):
-                mats[s][good + "_sold"] += q
-    mkt = {g: (v[1] / v[0] if v[0] else None) for g, v in market.items()}
-    gear = defaultdict(list)
-    for code, cat in payload.get("categories", {}).items():
-        tier, slot = cat.get("tier"), cat.get("slot")
-        if not tier or not slot or int(tier) < MIN_TIER:
-            continue
-        for t in cat.get("transactions") or []:
-            if not t.get("seller_id") or not t.get("quantity") or _ts(t["sold_at"]) < since:
-                continue
-            gear[t["seller_id"]].append((int(tier), slot, float(t["money"]) / float(t["quantity"])))
-    rows = []
-    for pid, pieces in gear.items():
-        m = mats.get(pid)
-        if not m or m["steel"][0] - m["steel_sold"] < 1:
-            continue
-        sq, sg = m["steel"]; cq, cg = m["scraps"]
-        ps = sg / sq if sq else mkt["steel"]
-        by_tier = defaultdict(Counter)
-        for t, slot, _ in pieces:
-            by_tier[t][slot] += 1
+        for i in (0, 1):
+            into["market"][good][i] += other["market"][good][i]
+    for pid, r in other["players"].items():
+        t = _player(into, pid)
+        for i in range(6):
+            t[i] += r[i]
+        for tier, slots in r[6].items():
+            for slot, (n, rev) in slots.items():
+                g = t[6].setdefault(tier, {}).setdefault(slot, [0, 0.0]); g[0] += n; g[1] += rev
+
+
+def _day_market(agg):
+    return {g: (v[1] / v[0] if v[0] else None) for g, v in agg["market"].items()}
+
+
+def score(days, now, since, n_days, seed=()):
+    """Each crafter's result, day by day: every gear sale uses up the steel and scrap that player
+    had already bought, oldest first, at what they paid; what they had not bought (older stock,
+    their own production, scrap from worn gear) is valued at that day's market price. `seed`
+    days run first, only to build up the stock bought before the window. Within a day, buying
+    is taken to come before crafting."""
+    seed = list(seed); days = list(days)
+    # the window's totals, to know who crafted and which slots they aimed at
+    tot = _new()
+    for _, agg in days:
+        merge(tot, agg)
+    aimed_by = {}
+    for pid, r in tot["players"].items():
         aimed = {}
-        for t, c in by_tier.items():
-            n = sum(c.values()); slot, k = c.most_common(1)[0]
+        for tier, slots in r[6].items():
+            n = sum(v[0] for v in slots.values())
+            slot, k = max(((s, v[0]) for s, v in slots.items()), key=lambda x: x[1])
             if n >= AIM_MIN and k / n >= AIM_SHARE:
-                aimed[t] = slot
-        need_scrap = sum(scrap_n(t) for t, _, _ in pieces)
-        own_scrap = cq < need_scrap * 0.5
-        pc = cg / cq if cq and not own_scrap else mkt["scraps"]
-        if ps is None or pc is None:
-            continue
-        steel_used, cost, rev = 0.0, 0.0, 0.0
-        for t, slot, price in pieces:
-            st = steel_n(t) * (2 if aimed.get(t) == slot else 1)
-            steel_used += st; cost += scrap_n(t) * pc + st * ps; rev += price
-        # per tier: [tier, pieces, slot aimed at or null]
-        tiers = [[t, sum(c.values()), aimed.get(t)] for t, c in sorted(by_tier.items())]
-        rows.append([pid, round(sq), round(ps, 4), round(cq), round(pc, 4), 1 if own_scrap else 0, len(pieces), tiers,
-                     round(rev), round(cost), round(rev - cost), round(max(0.0, sq - m["steel_sold"] - steel_used))])
-    rows.sort(key=lambda r: r[8], reverse=True)
-    return {"generated_at": now.isoformat(), "from": since.isoformat(), "window_days": 7,
-            "market": {"steel": mkt["steel"] and round(mkt["steel"], 5), "scraps": mkt["scraps"] and round(mkt["scraps"], 5)},
-            "rules": {"aim_share": AIM_SHARE, "aim_min": AIM_MIN, "min_tier": MIN_TIER},
+                aimed[int(tier)] = slot
+        aimed_by[pid] = aimed
+    crafters = {pid for pid, r in tot["players"].items() if r[6]}
+    lots = defaultdict(lambda: {"steel": [], "scraps": []})       # per player: [[qty, price], ...] oldest first
+    cost = defaultdict(float); bought_short = defaultdict(lambda: [0.0, 0.0]); used_steel = defaultdict(float)
+
+    def take(pid, good, qty, fallback):
+        """Use up `qty` from the player's own stock, oldest first; the rest at the day's market price."""
+        spent, q = 0.0, qty
+        stock = lots[pid][good]
+        while q > 1e-9 and stock:
+            k = min(q, stock[0][0]); spent += k * stock[0][1]; stock[0][0] -= k; q -= k
+            if stock[0][0] <= 1e-9:
+                stock.pop(0)
+        return spent + q * (fallback or 0.0), q
+
+    for in_window, (day, agg) in [(False, d) for d in seed] + [(True, d) for d in days]:
+        mkt = _day_market(agg)
+        for pid, r in agg["players"].items():
+            if pid not in crafters:
+                continue
+            if r[0]:
+                lots[pid]["steel"].append([r[0], r[1] / r[0]])
+            if r[2]:
+                lots[pid]["scraps"].append([r[2], r[3] / r[2]])
+            if r[4]:
+                take(pid, "steel", r[4], None)                    # steel they resold is not material
+            if r[5]:
+                take(pid, "scraps", r[5], None)
+            need_steel = need_scrap = 0.0
+            for tier, slots in r[6].items():
+                t = int(tier)
+                for slot, (n, _) in slots.items():
+                    need_steel += n * steel_n(t) * (2 if aimed_by.get(pid, {}).get(t) == slot else 1)
+                    need_scrap += n * scrap_n(t)
+            if not (need_steel or need_scrap):
+                continue
+            c_steel, short_steel = take(pid, "steel", need_steel, mkt["steel"])
+            c_scrap, short_scrap = take(pid, "scraps", need_scrap, mkt["scraps"])
+            if in_window:
+                cost[pid] += c_steel + c_scrap
+                used_steel[pid] += need_steel
+                bought_short[pid][0] += need_scrap; bought_short[pid][1] += short_scrap
+
+    rows = []
+    for pid in crafters:
+        r = tot["players"][pid]
+        sq, sg, cq, cg, steel_sold = r[0], r[1], r[2], r[3], r[4]
+        if sq - steel_sold < 1:
+            continue                                              # crafters buy and keep steel
+        pieces = sum(v[0] for slots in r[6].values() for v in slots.values())
+        rev = sum(v[1] for slots in r[6].values() for v in slots.values())
+        need, short = bought_short[pid]
+        own_scrap = need > 0 and short > need * 0.5
+        tiers = [[int(t), sum(v[0] for v in slots.values()), aimed_by[pid].get(int(t))] for t, slots in sorted(r[6].items(), key=lambda kv: int(kv[0]))]
+        left = sum(q for q, _ in lots[pid]["steel"])
+        rows.append([pid, round(sq), round(sg / sq, 4) if sq else None, round(cq), round(cg / cq, 4) if cq else None,
+                     1 if own_scrap else 0, pieces, tiers, round(rev), round(cost[pid]), round(rev - cost[pid]), round(left)])
+    rows.sort(key=lambda row: row[8], reverse=True)
+    mk = _day_market(tot)
+    return {"generated_at": now.isoformat(), "from": since.isoformat(), "window_days": n_days,
+            "market": {"steel": mk["steel"] and round(mk["steel"], 5), "scraps": mk["scraps"] and round(mk["scraps"], 5)},
+            "rules": {"aim_share": AIM_SHARE, "aim_min": AIM_MIN, "min_tier": MIN_TIER, "costing": "oldest purchases first, day by day"},
             "columns": ["id", "steel_bought", "steel_price", "scrap_bought", "scrap_price", "own_scrap", "pieces", "tiers",
                         "revenue", "materials", "result", "steel_left"],
             "crafters": rows}
 
 
-def write_crafters(public_dir, payload, now):
-    body = build(payload, now)
+def from_payload(payload, since):
+    """The collector's own caches since `since`, as day-by-day totals [(day, totals), ...]."""
+    days = defaultdict(_new)
+    for good in ("steel", "scraps"):
+        for t in (payload.get("commodities", {}).get(good, {}).get("trades") or []):
+            ts = _ts(t["sold_at"])
+            if ts >= since:
+                add_trade(days[ts.date().isoformat()], good, float(t["quantity"]), float(t["unit_price"]), t.get("buyer_id"),
+                          t.get("seller_id"), t.get("buyer_for", "?"), t.get("seller_for", "?"))
+    for code, cat in payload.get("categories", {}).items():
+        tier, slot = cat.get("tier"), cat.get("slot")
+        if not tier or not slot:
+            continue
+        for t in cat.get("transactions") or []:
+            ts = _ts(t["sold_at"])
+            if t.get("quantity") and ts >= since:
+                add_gear(days[ts.date().isoformat()], t.get("seller_id"), int(tier), slot, float(t["money"]) / float(t["quantity"]))
+    return sorted(days.items())
+
+
+def _archived(archive_dir, first, before):
+    out = []
+    for path in sorted((Path(archive_dir) / "crafting").glob("*.json.gz")) if archive_dir else []:
+        day = path.name[:10]
+        if first <= day < before:
+            with gzip.open(path, "rt", encoding="utf-8") as h:
+                out.append((day, json.load(h)))
+    return out
+
+
+def build(payload, now, archive_dir=None):
+    """Last 7 days from the caches, with up to 15 archived days before them as starting stock."""
+    since = now - WINDOW
+    seed = _archived(archive_dir, (since - timedelta(days=SEED_DAYS)).date().isoformat(), since.date().isoformat())
+    return score(from_payload(payload, since), now, since, 7, seed)
+
+
+def day_totals(archive_dir, day):
+    """One finished day of the archive as per-player crafting totals."""
+    agg = _new()
+    with gzip.open(Path(archive_dir) / "trades" / f"{day}.json.gz", "rt", encoding="utf-8") as h:
+        rec = json.load(h)
+    c = {k: i for i, k in enumerate(rec["columns"])}
+    items, users = rec["items"], rec["users"]
+    for r in rec["sales"]:
+        good = items[r[c["item"]]] if 0 <= r[c["item"]] < len(items) else None
+        if good not in ("steel", "scraps"):
+            continue
+        b = users[r[c["buyer"]]] if 0 <= r[c["buyer"]] < len(users) else None
+        s = users[r[c["seller"]]] if 0 <= r[c["seller"]] < len(users) else None
+        bf = r[c["buyer_for"]] if "buyer_for" in c and len(r) > c["buyer_for"] else "?"
+        sf = r[c["seller_for"]] if "seller_for" in c and len(r) > c["seller_for"] else "?"
+        add_trade(agg, good, float(r[c["quantity"]]), float(r[c["unit_price"]]), b, s, bf, sf)
+    for sale in json.loads((Path(archive_dir) / f"{day}.json").read_text(encoding="utf-8")).get("sales", []):
+        tier, slot = tier_slot(sale.get("item_code", ""))
+        if tier and sale.get("quantity"):
+            add_gear(agg, sale.get("seller_id"), tier, slot, float(sale["money"]) / float(sale["quantity"]))
+    return agg
+
+
+def write_crafting_days(archive_dir, now, keep=LONG_DAYS + 17):
+    """Boil each finished archive day down once; the last few again, as the archive still fills them."""
+    archive_dir = Path(archive_dir)
+    out = archive_dir / "crafting"
+    recent = (now.date() - timedelta(days=REBUILD_DAYS)).isoformat()
+    first = (now.date() - timedelta(days=keep)).isoformat()
+    written = 0
+    for path in sorted((archive_dir / "trades").glob("*.json.gz")):
+        day = path.name[:10]
+        if day < first or day >= now.date().isoformat() or not (archive_dir / f"{day}.json").exists():
+            continue
+        target = out / f"{day}.json.gz"
+        if target.exists() and day < recent:
+            continue
+        body = json.dumps(day_totals(archive_dir, day), separators=(",", ":"), sort_keys=True).encode("utf-8")
+        if target.exists():
+            with gzip.open(target, "rb") as h:
+                if h.read() == body:
+                    continue
+        out.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".tmp")
+        with gzip.open(tmp, "wb", compresslevel=9) as h:
+            h.write(body)
+        tmp.replace(target)
+        written += 1
+    return written
+
+
+def build_long(archive_dir, payload, now, days=LONG_DAYS):
+    """The last `days` days: finished days from their archived totals, today from the caches,
+    and SEED_DAYS before them as starting stock."""
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    since = midnight - timedelta(days=days)
+    window = _archived(archive_dir, since.date().isoformat(), midnight.date().isoformat())
+    last = window[-1][0] if window else None
+    after = datetime.fromisoformat(last + "T00:00:00+00:00") + timedelta(days=1) if last else since
+    window += [d for d in from_payload(payload, after) if d[0] > (last or "")]
+    seed = _archived(archive_dir, (since - timedelta(days=SEED_DAYS)).date().isoformat(), since.date().isoformat())
+    return score(window, now, since, days, seed)
+
+
+def write_crafters(public_dir, payload, now, archive_dir=None):
     Path(public_dir).mkdir(parents=True, exist_ok=True)
-    (Path(public_dir) / "crafters.json").write_text(json.dumps(body, separators=(",", ":")), encoding="utf-8")
-    return 1
+    (Path(public_dir) / "crafters.json").write_text(json.dumps(build(payload, now, archive_dir), separators=(",", ":")), encoding="utf-8")
+    if archive_dir is None:
+        return 1
+    write_crafting_days(archive_dir, now)
+    (Path(public_dir) / "crafters30.json").write_text(json.dumps(build_long(archive_dir, payload, now), separators=(",", ":")), encoding="utf-8")
+    return 2
