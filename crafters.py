@@ -21,6 +21,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 WINDOW = timedelta(days=7)
+# Crafting tiers 1-3 costs a third to a half more than the piece sells for (measured over 83
+# days), so nobody crafts them: that gear comes from cases. Only tier 4 and up counts as crafted.
+MIN_TIER = 4
 AIM_SHARE, AIM_MIN = 0.6, 20
 
 
@@ -59,7 +62,7 @@ def build(payload, now):
     gear = defaultdict(list)
     for code, cat in payload.get("categories", {}).items():
         tier, slot = cat.get("tier"), cat.get("slot")
-        if not tier or not slot:
+        if not tier or not slot or int(tier) < MIN_TIER:
             continue
         for t in cat.get("transactions") or []:
             if not t.get("seller_id") or not t.get("quantity") or _ts(t["sold_at"]) < since:
@@ -96,7 +99,7 @@ def build(payload, now):
     rows.sort(key=lambda r: r[8], reverse=True)
     return {"generated_at": now.isoformat(), "from": since.isoformat(), "window_days": 7,
             "market": {"steel": mkt["steel"] and round(mkt["steel"], 5), "scraps": mkt["scraps"] and round(mkt["scraps"], 5)},
-            "rules": {"aim_share": AIM_SHARE, "aim_min": AIM_MIN},
+            "rules": {"aim_share": AIM_SHARE, "aim_min": AIM_MIN, "min_tier": MIN_TIER},
             "columns": ["id", "steel_bought", "steel_price", "scrap_bought", "scrap_price", "own_scrap", "pieces", "tiers",
                         "revenue", "materials", "result", "steel_left"],
             "crafters": rows}

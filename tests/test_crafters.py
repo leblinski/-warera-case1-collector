@@ -39,6 +39,14 @@ class Crafters(unittest.TestCase):
         self.assertTrue(bob['own_scrap'])                                # bought no scrap: valued at market
         self.assertNotIn('gov', out)                                     # steel bought for a country, no gear
 
+    def test_low_tiers_are_case_drops_not_crafts(self):
+        pay = self.payload(boots=30, others=2)
+        pay['categories']['knife'] = {'tier': 1, 'slot': 'weapon', 'transactions': [sale('ann', 1.5)] * 50}
+        b = crafters.build(pay, NOW)
+        ann = {r[0]: dict(zip(b['columns'], r)) for r in b['crafters']}['ann']
+        self.assertEqual(ann['pieces'], 32)                               # the 50 knives are not counted
+        self.assertEqual([t[0] for t in ann['tiers']], [5])
+
     def test_steel_not_yet_in_sold_gear(self):
         b = crafters.build(self.payload(boots=1, others=0), NOW)
         ann = {r[0]: dict(zip(b['columns'], r)) for r in b['crafters']}['ann']
