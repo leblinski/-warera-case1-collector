@@ -20,6 +20,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import alliances
 import crafters
 import daily
 import traders
@@ -2366,6 +2367,11 @@ def main(argv=None):
                                          args.public_dir, args.archive_dir, when)
         except Exception as exc:
             print(f"Wealth skipped: {exc}", flush=True)
+        try:  # alliance names, members and logos, refreshed once a day
+            files += alliances.write_alliances(lambda proc, params: client.call(proc, params, attempts=1),
+                                               args.public_dir, args.archive_dir, when)
+        except Exception as exc:
+            print(f"Alliances skipped: {exc}", flush=True)
         try:
             files += updates.write_updates(args.public_dir, args.archive_dir, when)
         except Exception as exc:  # watching the news must never cost a run
