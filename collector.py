@@ -1457,6 +1457,111 @@ def merge_trade_days(existing, fresh):
                        seat.get(r[5], -1), seat.get(r[6], -1), key, r[7], r[8]] for key, r in rows]}
 
 
+# ---- Candles ----------------------------------------------------------------------------
+# Hourly bars for every commodity, back to the first archived day (8 Sep 2026). The trade
+# shards are a megabyte a good and stop at seven days; a chart wants months and should not
+# make a phone download every fill to draw them. Each archived day is turned into bars once
+# and kept beside it (data/archive/candles/<day>.json, ~40 kB), so a run reads small files
+# rather than re-reading every fill since September; the last few days are rebuilt each run
+# because the trade archive still rewrites them. Today comes from the rolling cache.
+# Coarser bars (4h, 1d) are the page's to make from these: they are exact sums of hours.
+CANDLE_SECONDS = 3600
+CANDLE_COLUMNS = ("t", "open", "high", "low", "close", "quantity", "gold", "trades")
+CANDLE_REBUILD_DAYS = 9
+
+
+def bars_from_fills(fills):
+    """[(epoch_seconds, price, quantity)] -> hourly [t, open, high, low, close, qty, gold, n]."""
+    bars = {}
+    for t, price, qty in sorted(fills, key=lambda f: f[0]):
+        if not (price and price > 0 and qty and qty > 0):
+            continue
+        hour = int(t) - int(t) % CANDLE_SECONDS
+        bar = bars.get(hour)
+        if bar is None:
+            bars[hour] = [hour, price, price, price, price, qty, price * qty, 1]
+            continue
+        bar[2] = max(bar[2], price)
+        bar[3] = min(bar[3], price)
+        bar[4] = price
+        bar[5] += qty
+        bar[6] += price * qty
+        bar[7] += 1
+    return [[b[0], round(b[1], 6), round(b[2], 6), round(b[3], 6), round(b[4], 6),
+             round(b[5], 3), round(b[6], 2), b[7]] for _, b in sorted(bars.items())]
+
+
+def candle_day(record):
+    """One archived day of fills -> {item code: hourly bars}."""
+    cols = {name: i for i, name in enumerate(record.get("columns", []))}
+    items = record.get("items", [])
+    midnight = int(parse_time(record["date"] + "T00:00:00.000Z").timestamp())
+    fills = defaultdict(list)
+    for row in record.get("sales", []):
+        slot = row[cols["item"]]
+        if not 0 <= slot < len(items):
+            continue
+        fills[items[slot]].append((midnight + row[cols["second_of_day"]], number(row[cols["unit_price"]]),
+                                   number(row[cols["quantity"]])))
+    return {code: bars_from_fills(rows) for code, rows in fills.items()}
+
+
+def write_candle_days(archive_dir, now, rebuild_days=CANDLE_REBUILD_DAYS):
+    """Turn archived trade days into bars: new days once, recent days every run."""
+    archive_dir = Path(archive_dir)
+    source, target_dir = archive_dir / "trades", archive_dir / "candles"
+    if not source.exists():
+        return 0
+    recent = (now.date() - timedelta(days=rebuild_days)).isoformat()
+    written = 0
+    for path in sorted(source.glob("*.json.gz")):
+        day = path.name[:10]
+        target = target_dir / f"{day}.json"
+        if target.exists() and day < recent:
+            continue
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            record = json.load(handle)
+        body = {"schema_version": SCHEMA_VERSION, "date": day, "interval_seconds": CANDLE_SECONDS,
+                "columns": list(CANDLE_COLUMNS), "goods": candle_day(record)}
+        existing = json.loads(target.read_text(encoding="utf-8")) if target.exists() else None
+        if body != existing:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            atomic_write(target, body)
+            written += 1
+    return written
+
+
+def build_candles(payload, archive_dir, now):
+    """Every good's hourly bars: archived days, then today's fills from the rolling cache."""
+    goods = defaultdict(list)
+    candle_dir = Path(archive_dir) / "candles"
+    last_day = None
+    for path in sorted(candle_dir.glob("*.json")) if candle_dir.exists() else []:
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        last_day = record.get("date", last_day)
+        for code, bars in (record.get("goods") or {}).items():
+            goods[code].extend(bars)
+    # Whatever the archive does not hold yet - today, and any day a failed run left out.
+    after = parse_time(last_day + "T00:00:00.000Z") + timedelta(days=1) if last_day else None
+    for code, row in payload["commodities"].items():
+        fresh = []
+        for trade in row.get("trades") or []:
+            sold = parse_time(trade["sold_at"])
+            if after is None or sold >= after:
+                fresh.append((sold.timestamp(), number(trade["unit_price"]), number(trade["quantity"])))
+        goods[code].extend(bars_from_fills(fresh))
+    out = {}
+    for code, row in payload["commodities"].items():
+        bars = {b[0]: b for b in goods.get(code, [])}
+        out[code] = {"schema_version": SCHEMA_VERSION, "item_code": code, "name": row.get("name", code),
+                     "generated_at": payload["generated_at"], "interval_seconds": CANDLE_SECONDS,
+                     "columns": list(CANDLE_COLUMNS), "bars": [bars[t] for t in sorted(bars)]}
+    return out
+
+
 def build_users(payload):
     """The id-to-name map, so a consumer can render a ledger without asking the game.
 
@@ -1740,6 +1845,10 @@ def publish(payload, public_dir, archive_dir, books_dir, now, gear=None):
             atomic_write(target, record)
             written += 1
     written += write_trade_archive(payload, archive_dir, now)
+    written += write_candle_days(archive_dir, now)
+    for code, body in build_candles(payload, archive_dir, now).items():
+        atomic_write(public_dir / "candles" / f"{code}.json", body)
+        written += 1
     return written
 
 
