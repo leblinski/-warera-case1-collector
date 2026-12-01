@@ -142,6 +142,12 @@ def build(archive_dir, payload, now):
     head = {"generated_at": stamp, "window_days": WINDOW_DAYS, "min_sales": MIN_SALES, "new_to_good": NEW_TO_GOOD,
             "fills_read": len(fills),
             "from": datetime.fromtimestamp(fills[0][0], timezone.utc).isoformat() if fills else None}
+    # Everyone with a few trades, compact, so a page can rank any player over the month - not
+    # just the top 300 - without downloading a month of fills.
+    everyone = head | {"players": len(overall), "columns": ["id", "profit", "wins", "sales", "trades", "goods", "volume", "producer"],
+                       "rows": [[pid, round(o["profit"], 2), o["wins"], o["sales"], o["trades"], o["goods"], round(o["volume"]),
+                                 1 if (o["sg"] and o["unmatched_g"] / o["sg"] > PRODUCER_SHARE) else 0]
+                                for pid, o in ranked if o["trades"] >= 3]}
     overall_feed = head | {"players": len(overall), "top": [
         _row(pid, o, {"rank": rank[pid], "goods": o["goods"], "volume": round(o["volume"], 2)}) for pid, o in ranked[:300]]}
     goods = {}
@@ -155,14 +161,16 @@ def build(archive_dir, payload, now):
             for pid, r in keep],
             "hours_columns": ["t", "bought", "buy_price", "sold", "sell_price"],
             "hours": {pid: hourly(players[pid]["fills"]) for pid in watch}}
-    return overall_feed, goods
+    return overall_feed, goods, everyone
 
 
 def write_traders(public_dir, archive_dir, payload, now):
-    overall, goods = build(archive_dir, payload, now)
+    overall, goods, everyone = build(archive_dir, payload, now)
     pub = Path(public_dir)
+    (pub / "traders_all.json").parent.mkdir(parents=True, exist_ok=True)
+    (pub / "traders_all.json").write_text(json.dumps(everyone, separators=(",", ":")), encoding="utf-8")
     (pub / "traders").mkdir(parents=True, exist_ok=True)
     (pub / "traders.json").write_text(json.dumps(overall, separators=(",", ":")), encoding="utf-8")
     for good, body in goods.items():
         (pub / "traders" / f"{good}.json").write_text(json.dumps(body, separators=(",", ":")), encoding="utf-8")
-    return 1 + len(goods)
+    return 2 + len(goods)

@@ -33,7 +33,7 @@ class Traders(unittest.TestCase):
         rows.append([0, 1.0, 500, 5, 0, 3, 1, "c1", None, "c:uk"])
         with tempfile.TemporaryDirectory() as tmp:
             day(Path(tmp, "trades", "2026-11-30.json.gz"), "2026-11-30", rows, users)
-            overall, goods = traders.build(tmp, {"commodities": {}}, NOW)
+            overall, goods, everyone = traders.build(tmp, {"commodities": {}}, NOW)
             by = {r["id"]: r for r in goods["steel"]["traders"]}
             a = by["alice"]
             self.assertEqual((a["sales"], a["wins"]), (12, 11))
@@ -42,6 +42,10 @@ class Traders(unittest.TestCase):
             self.assertTrue(by["factory"]["producer"])
             self.assertEqual(by["bob"]["bought"], 250)                         # the country buy is not his
             self.assertEqual(overall["top"][0]["id"], "alice")
+            ids = [r[0] for r in everyone["rows"]]
+            self.assertEqual(ids[0], "alice")                                  # ranked by profit
+            self.assertIn("factory", ids)                                      # producers listed, flagged
+            self.assertEqual(dict(zip(everyone["columns"], everyone["rows"][ids.index("factory")]))["producer"], 1)
             hours = goods["steel"]["hours"]["alice"]
             self.assertEqual(sum(h[1] for h in hours), 120)                 # every unit she bought
             self.assertEqual(sum(h[3] for h in hours), 120)                 # and sold
@@ -51,7 +55,7 @@ class Traders(unittest.TestCase):
         rows = [[0, 1.0, 10, 1, 0, 1, 0, "b", None, None], [0, 2.0, 20, 1, 0, 0, 1, "s", None, None]]
         with tempfile.TemporaryDirectory() as tmp:
             day(Path(tmp, "trades", "2026-11-30.json.gz"), "2026-11-30", rows, ["a", "m"])
-            _, goods = traders.build(tmp, {"commodities": {}}, NOW)
+            _, goods, _ = traders.build(tmp, {"commodities": {}}, NOW)
             self.assertIsNone({r["id"]: r for r in goods["steel"]["traders"]}["a"]["win_rate"])
 
 
