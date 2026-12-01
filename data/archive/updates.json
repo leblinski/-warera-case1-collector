@@ -1,0 +1,127 @@
+{
+ "articles": {
+  "v0-24-6-auto-equip-broken-items-9cdaa7": {
+   "category": "official",
+   "goods": {},
+   "kind": "release",
+   "published_at": "2026-05-13T14:57:33.031Z",
+   "seen_at": "2026-12-01T09:46:01.393000+00:00",
+   "slug": "v0-24-6-auto-equip-broken-items-9cdaa7",
+   "summary": "I just added auto-equip on broken items for all users. When an item break, it will auto replace by best item of same tier or less. This can be disabled in Quick Equipment menu (Lightning icon in battle page) Default is enabled If you didn't see yet I added quick equipment, you select rarity for each slot and it equips the best of rarity or less :4Evil: Refresh to see changes, have a great day :cat",
+   "title": "v0.24.6 (Auto equip on broke items) (updated)",
+   "url": "https://warera.io/en/articles/v0-24-6-auto-equip-broken-items-9cdaa7",
+   "version": "0.24.6"
+  },
+  "v0-24-7-beta-db536a": {
+   "category": "official",
+   "goods": {},
+   "kind": "release",
+   "published_at": "2026-05-19T16:55:19.698Z",
+   "seen_at": "2026-12-01T09:46:01.393000+00:00",
+   "slug": "v0-24-7-beta-db536a",
+   "summary": "Balancing Liberation non-aggression (24h, mutual) : when a country liberates a region back to its initial owner, both countries enter a 24h window during which neither can declare war on the other. Post-peace non-aggression (72h) : signing peace now starts a 72h window during which the two countries cannot re-declare war on each other. Post-alliance-break non-aggression (72h) : same 72h window aft",
+   "title": "v0.24.7-beta",
+   "url": "https://warera.io/en/articles/v0-24-7-beta-db536a",
+   "version": "0.24.7"
+  },
+  "v0-25-0-beta-a3c0a1": {
+   "category": "official",
+   "goods": {
+    "concrete": "raw = limestone / iron / wood , products = concrete / steel / paper .",
+    "iron": "raw = limestone / iron / wood , products = concrete / steel / paper .",
+    "limestone": "raw = limestone / iron / wood , products = concrete / steel / paper .",
+    "paper": "Initial paper grant :",
+    "steel": "raw = limestone / iron / wood , products = concrete / steel / paper .",
+    "wood": "bonuses unchanged (+10%/+30% specialization vs +10%/+30% deposits), but wood and paper are now specializable products for industrialist countries."
+   },
+   "kind": "release",
+   "published_at": "2026-06-10T15:16:40.542Z",
+   "seen_at": "2026-12-01T09:46:01.393000+00:00",
+   "slug": "v0-25-0-beta-a3c0a1",
+   "summary": "Update: Migration change Reset the cooldown of ethics changes and specialization changes for everyone. All previous alliances are removed , and every sworn enemy gets its max bonus (10%). Initial paper grant : every country gets 20 \u00d7 its core development paper, every party that has selected ethics gets 400 paper, every MU gets 20 \u00d7 its active members paper. Alliance rework The old bilateral \"allie",
+   "title": "v0.25.0-beta (Alliance rework) (UPDATED)",
+   "url": "https://warera.io/en/articles/v0-25-0-beta-a3c0a1",
+   "version": "0.25.0"
+  },
+  "v0-25-3-beta-218cdb": {
+   "category": "official",
+   "goods": {
+    "paper": "The numbering is display only, it does not change the damage bonus or the paper cost, those still come from the priority level."
+   },
+   "kind": "release",
+   "published_at": "2026-08-19T21:34:15.748Z",
+   "seen_at": "2026-12-01T09:46:01.393000+00:00",
+   "slug": "v0-25-3-beta-218cdb",
+   "summary": "Battle orders have now a rank Orders were a flat list where nobody could tell which battle actually mattered. Your country and your military unit now number their orders, and everyone sees that number. Every order gets a number : #1 is the battle your government (or your commanders) wants fought first, #2 next, and so on. Country orders and MU orders are numbered separately, so both lists start at",
+   "title": "v0.25.3-beta",
+   "url": "https://warera.io/en/articles/v0-25-3-beta-218cdb",
+   "version": "0.25.3"
+  },
+  "v0-25-5-4a2c5d": {
+   "category": "official",
+   "goods": {
+    "case1": "Cases open on a reel Cases now open on a spinning reel that slows down onto what you won."
+   },
+   "kind": "release",
+   "published_at": "2026-08-29T13:50:09.399Z",
+   "seen_at": "2026-12-01T09:46:01.393000+00:00",
+   "slug": "v0-25-5-4a2c5d",
+   "summary": "1. Progression: missions and milestones The Missions entry of the menu is now Progression , a two tab page: Missions , what resets every period, and Milestones , lifetime ladders that never reset. Milestones Lifetime ladders, one per activity , fed by the exact same actions that already move your missions. They never reset. XP claimed by hand. Crossing a tier only lights the claim button, and cros",
+   "title": "v0.25.5",
+   "url": "https://warera.io/en/articles/v0-25-5-4a2c5d",
+   "version": "0.25.5"
+  },
+  "v0-27-4-new-skins-giveaway-12ec9d": {
+   "category": "official",
+   "goods": {},
+   "kind": "release",
+   "published_at": "2026-11-02T16:36:18.264Z",
+   "seen_at": "2026-12-01T09:46:01.393000+00:00",
+   "slug": "v0-27-4-new-skins-giveaway-12ec9d",
+   "summary": "Givaway winners RealGullie 6a232a65a97a14ef3ff4c058 KrapunZeL 6a67a873cf7761f55473f061 Orbis 69d9511e2498137450263c51 X_khalilos_X 69d2a8a2c957f80717156eaf FalcoPeregrinus 6a089c3000808544f785d597 Tools Equipping a tool now opens the same window as equipment, and shows the Production of employees already holding one. All tools : the ? next to an employee's tool lists every tool and the goods it bo",
+   "title": "v0.27.4 + New skins giveaway",
+   "url": "https://warera.io/en/articles/v0-27-4-new-skins-giveaway-12ec9d",
+   "version": "0.27.4"
+  },
+  "v0-28-4-beta-karma-more-giveaway-590b16": {
+   "category": "official",
+   "goods": {
+    "bread": "Eat bread, steak, fish and pills from the inventory menu.",
+    "case1": "Karma We wanted sanctions to be clearer, both what you got and what you risk, and moderators needed to weigh each case so a small slip no longer ends in a heavy sanction.",
+    "fish": "Eat bread, steak, fish and pills from the inventory menu.",
+    "paper": "15 paper to publish (was 3 money), doubled for each article you published in the last 24h, deleted ones included:",
+    "steak": "Eat bread, steak, fish and pills from the inventory menu."
+   },
+   "kind": "release",
+   "published_at": "2026-11-22T18:25:44.598Z",
+   "seen_at": "2026-12-01T09:46:01.393000+00:00",
+   "slug": "v0-28-4-beta-karma-more-giveaway-590b16",
+   "summary": "Karma We wanted sanctions to be clearer, both what you got and what you risk, and moderators needed to weigh each case so a small slip no longer ends in a heavy sanction. Chat sanctions now follow a karma score: each sanction costs points based on how serious it is, and where your score lands sets the sanction. Repeat offenses escalate, a clean stretch brings you back. You can also read the conten",
+   "title": "v0.28.4-beta (Karma & more) + giveaway",
+   "url": "https://warera.io/en/articles/v0-28-4-beta-karma-more-giveaway-590b16",
+   "version": "0.28.4"
+  },
+  "v0-28-5-beta-xmas-event-cc4e1c": {
+   "category": "official",
+   "goods": {
+    "ammo": "It stops when you run out of energy, health, ammo or storage.",
+    "case1": "\ud83c\udf84 Christmas event From December 1 until January 1 00:00 UTC, earn up to 4720 snowflakes and spend them on Christmas skins and cases.",
+    "case2": "Wooden Case 80 (5 max), Case 80 (5 max), Toolbox 100 (3 max), Elite Case 500 (1 max).",
+    "woodenCase": "Wooden Case 80 (5 max), Case 80 (5 max), Toolbox 100 (3 max), Elite Case 500 (1 max)."
+   },
+   "kind": "release",
+   "published_at": "2026-11-30T11:19:55.274Z",
+   "seen_at": "2026-12-01T09:46:01.393000+00:00",
+   "slug": "v0-28-5-beta-xmas-event-cc4e1c",
+   "summary": "1. \ud83c\udf84 Christmas event From December 1 until January 1 00:00 UTC, earn up to 4720 snowflakes and spend them on Christmas skins and cases. Earn : 1 per hit (50 a day), 1 per 10 energy spent (20 a day), 3 per daily mission + 20 for the set, 15 per weekly mission + 50 for the set. Shown on your hit and work results and on mission rewards, with a countdown on the event page. Skins : Santa, Operation Rud",
+   "title": "v0.28.5-beta (Xmas event)",
+   "url": "https://warera.io/en/articles/v0-28-5-beta-xmas-event-cc4e1c",
+   "version": "0.28.5"
+  }
+ },
+ "checked_at": "2026-12-01T09:46:01.393000+00:00",
+ "version": "0.28.5-beta.1",
+ "versions": {
+  "0.28.5-beta.1": "2026-12-01T09:46:01.393000+00:00"
+ }
+}
