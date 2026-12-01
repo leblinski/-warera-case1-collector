@@ -22,8 +22,13 @@ class Crafters(unittest.TestCase):
                                          trade(2.0, 50, 'mkt', 'gov', buyer_for='c:uk')]},
                     'scraps': {'trades': [trade(0.25, 100000, 'mkt', 'ann')]}},
                 'categories': {
-                    'boots5': {'tier': 5, 'slot': 'boots', 'transactions': [sale('ann', 200.0)] * boots + [sale('bob', 160.0)] * 7},
-                    'helmet5': {'tier': 5, 'slot': 'helmet', 'transactions': [sale('ann', 120.0)] * others + [sale('bob', 160.0)] * 7}}}
+                    'boots5': {'tier': 'legendary', 'slot': 'boots', 'transactions': [sale('ann', 200.0)] * boots + [sale('bob', 160.0)] * 7},
+                    'helmet5': {'tier': 'legendary', 'slot': 'helmet', 'transactions': [sale('ann', 120.0)] * others + [sale('bob', 160.0)] * 7}}}
+
+    def test_tier_comes_from_the_item_code_not_the_named_tier(self):
+        b = crafters.build(self.payload(boots=30, others=2), NOW)   # the game sends tier 'legendary', not 5
+        r = {r[0]: dict(zip(b['columns'], r)) for r in b['crafters']}['ann']
+        self.assertEqual([t[0] for t in r['tiers']], [5])
 
     def test_aimed_craft_costs_twice_the_steel_and_random_does_not(self):
         b = crafters.build(self.payload(boots=30, others=2), NOW)
@@ -66,7 +71,7 @@ class CraftersOverTime(unittest.TestCase):
                    'steel': {'trades': [dict(sold_at=day(5), unit_price=1.0, quantity=16, seller_id='m', buyer_id='ann'),
                                         dict(sold_at=day(1), unit_price=3.0, quantity=16, seller_id='m', buyer_id='ann')]},
                    'scraps': {'trades': [dict(sold_at=day(5), unit_price=0.25, quantity=486, seller_id='m', buyer_id='ann')]}},
-               'categories': {'boots5': {'tier': 5, 'slot': 'boots', 'transactions': [dict(sold_at=day(1), seller_id='ann', money=200.0, quantity=1)]}}}
+               'categories': {'boots5': {'tier': 'legendary', 'slot': 'boots', 'transactions': [dict(sold_at=day(1), seller_id='ann', money=200.0, quantity=1)]}}}
         b = crafters.build(pay, NOW)
         ann = {r[0]: dict(zip(b['columns'], r)) for r in b['crafters']}['ann']
         self.assertEqual(ann['materials'], round(486 * 0.25 + 16 * 1.0))     # the cheap steel, not the dear or the average
