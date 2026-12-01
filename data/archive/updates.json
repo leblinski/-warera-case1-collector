@@ -71,6 +71,66 @@
    "url": "https://warera.io/en/articles/v0-25-5-4a2c5d",
    "version": "0.25.5"
   },
+  "v0-26-1-beta-a7dac3": {
+   "category": "official",
+   "goods": {
+    "concrete": "from a region's page dropdown, for 100 concrete.",
+    "oil": "Map travel Stamina first, then oil :",
+    "woodenCase": "travel to your wooden case and claim it in one tap."
+   },
+   "kind": "release",
+   "published_at": "2026-09-17T13:31:15.391Z",
+   "seen_at": "2026-12-01T11:02:04.505000+00:00",
+   "slug": "v0-26-1-beta-a7dac3",
+   "summary": "Map travel Stamina first, then oil : the bar pays what it can, oil covers the rest (2 per region). Move & collect : travel to your wooden case and claim it in one tap. New Your damage shows on battle cards. \u010ce\u0161tina translations added. Fixes Windows : dropdowns and confirm buttons work again. Resistance focus is only visible to your own country. Company list : removed Show more at 13+ companies. Ba",
+   "title": "v0.26.1",
+   "url": "https://warera.io/en/articles/v0-26-1-beta-a7dac3",
+   "version": "0.26.1"
+  },
+  "v0-27-0bfe36": {
+   "category": "official",
+   "goods": {
+    "case1": "Economy, Gear, Military, Social, Progression and Map, each worth 50 XP and a Case.",
+    "concrete": "money 5 \u2192 25, Concrete 50 \u2192 100, Oil 20 \u2192 150.",
+    "iron": "Your first company is always Iron, your second Steel by default.",
+    "oil": "money 5 \u2192 25, Concrete 50 \u2192 100, Oil 20 \u2192 150.",
+    "scraps": "Tools can be dismantled for scrap, but tools and toolboxes can't be traded or sold directly.",
+    "steel": "Every company starts at level 1 with 1 employee, level 2 allows 2 (20 steel), level 3 allows 3 (80 steel).",
+    "woodenCase": "region upgrades show with their level, links across the sea are drawn as lines, and one click collects every wooden case in a region."
+   },
+   "kind": "release",
+   "published_at": "2026-10-25T14:14:10.705Z",
+   "seen_at": "2026-12-01T11:02:04.505000+00:00",
+   "slug": "v0-27-0bfe36",
+   "summary": "War Era v0.27 Update: Leaving an alliance has no cooldown until 30 October 00:00 UTC. After that, 7 days. 1. Companies get employees The job market is gone. Your companies now run on employees you hire, each with their own stats and personality. Why the change Workers for everyone : 70% of players had no workers. Now everyone can have employees. Hiring actually pays : most players who hired worker",
+   "title": "v0.27",
+   "url": "https://warera.io/en/articles/v0-27-0bfe36",
+   "version": "0.27.0"
+  },
+  "v0-27-1-036d7a": {
+   "category": "official",
+   "goods": {},
+   "kind": "release",
+   "published_at": "2026-10-27T17:37:02.871Z",
+   "seen_at": "2026-12-01T11:02:04.505000+00:00",
+   "slug": "v0-27-1-036d7a",
+   "summary": "A note about v0.27 Hey everyone, I've seen a lot of feedback about the new update and wanted to say a few words. I know it's frustrating to see your company setups and habits change overnight. Right now everyone is in the hardest phase: companies start back at 0 employees, so you have to rebuild a whole setup from scratch, on a new system you're not familiar with yet. Once that's done, it will nee",
+   "title": "v0.27.1",
+   "url": "https://warera.io/en/articles/v0-27-1-036d7a",
+   "version": "0.27.1"
+  },
+  "v0-27-3-41a461": {
+   "category": "official",
+   "goods": {},
+   "kind": "release",
+   "published_at": "2026-10-29T19:32:40.463Z",
+   "seen_at": "2026-12-01T11:02:04.505000+00:00",
+   "slug": "v0-27-3-41a461",
+   "summary": "Hiring Candidates show all their stats and their wage. Trait and potential show once hired. New employees always have one trait. Specialist traits now match the good your company makes (from training too). New hires can only be fired 12 hours after hiring. Employees Leadership is now part of Management : better training cards and +2% event odds per level. Leadership points are refunded. 1 free ski",
+   "title": "v0.27.3",
+   "url": "https://warera.io/en/articles/v0-27-3-41a461",
+   "version": "0.27.3"
+  },
   "v0-27-4-new-skins-giveaway-12ec9d": {
    "category": "official",
    "goods": {},
@@ -82,6 +142,54 @@
    "title": "v0.27.4 + New skins giveaway",
    "url": "https://warera.io/en/articles/v0-27-4-new-skins-giveaway-12ec9d",
    "version": "0.27.4"
+  },
+  "v0-28-1-beta-6917aa": {
+   "category": "official",
+   "goods": {
+    "case1": "each step of a guide you haven't finished yet pays money, on top of the 50 XP and Case at the end.",
+    "paper": "Presidential election law no longer costs paper."
+   },
+   "kind": "release",
+   "published_at": "2026-11-07T15:30:23.157Z",
+   "seen_at": "2026-12-01T11:02:04.505000+00:00",
+   "slug": "v0-28-1-beta-6917aa",
+   "summary": "Strategic resources The last strategic resources update was meant to end the company-moving meta, and to make their value depend on country development to counter proxies. It turned out governments just sat on their money, resources lost their strategic weight, and there was little reason left to go to war. So strategic resources no longer pay money: they now give a bonus to every citizen, shared ",
+   "title": "v0.28.1-beta",
+   "url": "https://warera.io/en/articles/v0-28-1-beta-6917aa",
+   "version": "0.28.1"
+  },
+  "v0-28-2-beta-yes-beta-106093": {
+   "category": "official",
+   "goods": {
+    "case1": "every week, from Monday 00:00 to Sunday 23:59 UTC, you race about 10 players of your level for damage, and the top places win money, cases and a badge.",
+    "case2": "150 money, 2 Elite Cases, 16 Cases and the League Champion badge."
+   },
+   "kind": "release",
+   "published_at": "2026-11-09T17:33:37.656Z",
+   "seen_at": "2026-12-01T11:02:04.505000+00:00",
+   "slug": "v0-28-2-beta-yes-beta-106093",
+   "summary": "Weekly league New: every week, from Monday 00:00 to Sunday 23:59 UTC, you race about 10 players of your level for damage, and the top places win money, cases and a badge. The weekly ranking rewards only ever reached the strongest accounts, now everyone has a real shot. Score : all your damage counts, in any battle. Ties go to whoever got there first. Your group : players are grouped by level, each",
+   "title": "v0.28.2 BETA (yes beta): Weekly  dmg leagues",
+   "url": "https://warera.io/en/articles/v0-28-2-beta-yes-beta-106093",
+   "version": "0.28.2"
+  },
+  "v0-28-3-beta-mu-types-league-b10133": {
+   "category": "official",
+   "goods": {
+    "case1": "It replaces the weekly unit ranking Cases.",
+    "case2": "1st 1,500 money, 2 Elite Cases and 30 Cases.",
+    "concrete": "Unit nationality changes every 30 days (was 7), for 150 concrete.",
+    "oil": "The country pays the HQ oil, shown on its State Armies page, and the HQ switches off without enough oil.",
+    "woodenCase": "Wooden Cases leave the market, and open orders are refunded."
+   },
+   "kind": "release",
+   "published_at": "2026-11-16T13:59:40.863Z",
+   "seen_at": "2026-12-01T11:02:04.505000+00:00",
+   "slug": "v0-28-3-beta-mu-types-league-b10133",
+   "summary": "Military unit league Units now race for damage in a weekly league, Monday 00:00 to Sunday 23:59 UTC, in groups of up to 10 units of the same division. It replaces the weekly unit ranking Cases. See the League tab on the unit page. Who enters : units that dealt damage in the last 2 weeks and have a member who logged in within 3 days. A unit that sits out keeps its division. 16 divisions , Bronze II",
+   "title": "v0.28.3-beta (MU types & League)",
+   "url": "https://warera.io/en/articles/v0-28-3-beta-mu-types-league-b10133",
+   "version": "0.28.3"
   },
   "v0-28-4-beta-karma-more-giveaway-590b16": {
    "category": "official",
@@ -117,9 +225,23 @@
    "title": "v0.28.5-beta (Xmas event)",
    "url": "https://warera.io/en/articles/v0-28-5-beta-xmas-event-cc4e1c",
    "version": "0.28.5"
+  },
+  "v0-28-nuking-movement-perf-eb4152": {
+   "category": "official",
+   "goods": {
+    "woodenCase": "In 7 days Until then, travel and wooden cases work as they do today."
+   },
+   "kind": "release",
+   "published_at": "2026-11-03T17:07:07.443Z",
+   "seen_at": "2026-12-01T11:02:04.505000+00:00",
+   "slug": "v0-28-nuking-movement-perf-eb4152",
+   "summary": "Update is live Movement Movement was meant as the first part of a bigger update. That update is on hold with no date, and on its own movement was mostly an annoyance. Releasing it alone was a mistake, and I own it. Movement could come back one day, only if it has a real purpose. Now No more moving to fight : you can fight in any battle from wherever you are. Battles no longer have a Move button or",
+   "title": "v0.28 (Nuking movement + perf)",
+   "url": "https://warera.io/en/articles/v0-28-nuking-movement-perf-eb4152",
+   "version": "0.28"
   }
  },
- "checked_at": "2026-12-01T09:46:01.393000+00:00",
+ "checked_at": "2026-12-01T11:02:04.505000+00:00",
  "version": "0.28.5-beta.1",
  "versions": {
   "0.28.5-beta.1": "2026-12-01T09:46:01.393000+00:00"
