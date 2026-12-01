@@ -1,5 +1,17 @@
 {
  "articles": {
+  "v0-24-5-fixes-8929e3": {
+   "category": "official",
+   "goods": {},
+   "kind": "release",
+   "published_at": "2026-04-26T15:12:34.886Z",
+   "seen_at": "2026-12-01T12:02:51.319000+00:00",
+   "slug": "v0-24-5-fixes-8929e3",
+   "summary": "Fixes & polish mercenary system Fixed mercenary auction bid permission on UI: only MU commanders can place bids. Added bid confirmation modal before submitting an auction bid. Improved auction status display: expired auctions now show explicit \"Expired\" labels (no bids / battle ended / round ended) and hide countdown when expired. Fixed auction creation money checks by removing bypass on treasury ",
+   "title": "v0.24.5-beta (fixes)",
+   "url": "https://warera.io/en/articles/v0-24-5-fixes-8929e3",
+   "version": "0.24.5"
+  },
   "v0-24-6-auto-equip-broken-items-9cdaa7": {
    "category": "official",
    "goods": {},
@@ -57,6 +69,20 @@
    "url": "https://warera.io/en/articles/v0-25-3-beta-218cdb",
    "version": "0.25.3"
   },
+  "v0-25-4-beta-tournament-register-fc38e0": {
+   "category": "official",
+   "goods": {
+    "ammo": "Hitting with a weapon, ammo or gear above the edition's max rarity is now refused by the server, checked on the equipment you actually hit with, so equipping mid-hit cannot slip past it."
+   },
+   "kind": "release",
+   "published_at": "2026-08-19T16:43:36.784Z",
+   "seen_at": "2026-12-01T12:02:51.319000+00:00",
+   "slug": "v0-25-4-beta-tournament-register-fc38e0",
+   "summary": "Tournaments are now something you enter Tournaments used to drop out of nowhere with every country (or every MU) thrown into the bracket automatically. They are now a recurring event you sign up for . One tournament every two weeks , alternating MU tournament and Country tournament . Registration opens Monday 00:00 UTC and closes Friday 18:00 UTC , when the bracket is drawn and the first round sta",
+   "title": "v0.25.4-beta (Tournament register)",
+   "url": "https://warera.io/en/articles/v0-25-4-beta-tournament-register-fc38e0",
+   "version": "0.25.4"
+  },
   "v0-25-5-4a2c5d": {
    "category": "official",
    "goods": {
@@ -70,6 +96,39 @@
    "title": "v0.25.5",
    "url": "https://warera.io/en/articles/v0-25-5-4a2c5d",
    "version": "0.25.5"
+  },
+  "v0-26-0-3ca750": {
+   "category": "official",
+   "goods": {
+    "ammo": "Ammo, Steak Uncommon, 20% :",
+    "bread": "Concrete, Steel, Bread, Oil, Paper, Light Ammo Common, 65% :",
+    "case1": "Wooden cases on the map A new kind of case is dropped across the world, one at a time, and it is only yours if you go and get it.",
+    "concrete": "Concrete, Steel, Bread, Oil, Paper, Light Ammo Common, 65% :",
+    "cookedFish": "Cooked Fish, Heavy Ammo, Pill Rare, 13% :",
+    "fish": "Grain, Iron, Wood, Lead, Limestone, Mysterious Plant, Petroleum, Livestock, Fish How much of it you get Every case is handed the same kind of budget, a random amount of work between 20 and 80 points, and then gives you as much of the rolled",
+    "grain": "Grain, Iron, Wood, Lead, Limestone, Mysterious Plant, Petroleum, Livestock, Fish How much of it you get Every case is handed the same kind of budget, a random amount of work between 20 and 80 points, and then gives you as much of the rolled",
+    "heavyAmmo": "Cooked Fish, Heavy Ammo, Pill Rare, 13% :",
+    "iron": "Grain, Iron, Wood, Lead, Limestone, Mysterious Plant, Petroleum, Livestock, Fish How much of it you get Every case is handed the same kind of budget, a random amount of work between 20 and 80 points, and then gives you as much of the rolled",
+    "lead": "Grain, Iron, Wood, Lead, Limestone, Mysterious Plant, Petroleum, Livestock, Fish How much of it you get Every case is handed the same kind of budget, a random amount of work between 20 and 80 points, and then gives you as much of the rolled",
+    "lightAmmo": "Concrete, Steel, Bread, Oil, Paper, Light Ammo Common, 65% :",
+    "limestone": "Grain, Iron, Wood, Lead, Limestone, Mysterious Plant, Petroleum, Livestock, Fish How much of it you get Every case is handed the same kind of budget, a random amount of work between 20 and 80 points, and then gives you as much of the rolled",
+    "livestock": "Grain, Iron, Wood, Lead, Limestone, Mysterious Plant, Petroleum, Livestock, Fish How much of it you get Every case is handed the same kind of budget, a random amount of work between 20 and 80 points, and then gives you as much of the rolled",
+    "oil": "Out of stamina, you pay in oil.",
+    "paper": "Concrete, Steel, Bread, Oil, Paper, Light Ammo Common, 65% :",
+    "petroleum": "Grain, Iron, Wood, Lead, Limestone, Mysterious Plant, Petroleum, Livestock, Fish How much of it you get Every case is handed the same kind of budget, a random amount of work between 20 and 80 points, and then gives you as much of the rolled",
+    "steak": "Ammo, Steak Uncommon, 20% :",
+    "steel": "Concrete, Steel, Bread, Oil, Paper, Light Ammo Common, 65% :",
+    "wood": "Grain, Iron, Wood, Lead, Limestone, Mysterious Plant, Petroleum, Livestock, Fish How much of it you get Every case is handed the same kind of budget, a random amount of work between 20 and 80 points, and then gives you as much of the rolled",
+    "woodenCase": "A menu for the map , holding your position and the nearest wooden case waiting for you, with the distance to it."
+   },
+   "kind": "release",
+   "published_at": "2026-09-16T19:05:58.911Z",
+   "seen_at": "2026-12-01T12:02:51.319000+00:00",
+   "slug": "v0-26-0-3ca750",
+   "summary": "1. You stand somewhere on the map Your country used to be a list you belonged to. Now you have a position on it, and getting anywhere else costs something. You fight where you stand. Attackers hit from the region the attack was launched from, defenders from the region under attack, and a resistance or a revolution is fought in the contested region itself. Until you are standing there the Hit butto",
+   "title": "v0.26.0",
+   "url": "https://warera.io/en/articles/v0-26-0-3ca750",
+   "version": "0.26.0"
   },
   "v0-26-1-beta-a7dac3": {
    "category": "official",
@@ -119,6 +178,18 @@
    "url": "https://warera.io/en/articles/v0-27-1-036d7a",
    "version": "0.27.1"
   },
+  "v0-27-2-bf26c5": {
+   "category": "official",
+   "goods": {},
+   "kind": "release",
+   "published_at": "2026-10-28T20:52:37.980Z",
+   "seen_at": "2026-12-01T12:02:51.319000+00:00",
+   "slug": "v0-27-2-bf26c5",
+   "summary": "Balance Region development & Strategic resources income doubled New players start with 100 money instead of 25. No more contradicting traits on new employees (Loyal + Flight risk, Patriot + Expat, Loner + Mentor...). New Employees on the map : new map filter, and each region shows how many employees work there. Candidates countdown displaying in the hiring window, until the daily refresh at 00:00 ",
+   "title": "v0.27.2",
+   "url": "https://warera.io/en/articles/v0-27-2-bf26c5",
+   "version": "0.27.2"
+  },
   "v0-27-3-41a461": {
    "category": "official",
    "goods": {},
@@ -142,6 +213,27 @@
    "title": "v0.27.4 + New skins giveaway",
    "url": "https://warera.io/en/articles/v0-27-4-new-skins-giveaway-12ec9d",
    "version": "0.27.4"
+  },
+  "v0-27-keep-him-or-fire-him-a-cheat-sheet-for-owners-and-presidents-1170b9": {
+   "category": "guide",
+   "goods": {
+    "bread": "Cooked fish, steak and bread pay best :",
+    "cookedFish": "Cooked fish, steak and bread pay best :",
+    "grain": "Grain and livestock lose money , even after 20 days.",
+    "iron": "Iron and steel earn a little:",
+    "livestock": "Grain and livestock lose money , even after 20 days.",
+    "paper": "congress votes for 24 hours, it costs paper, and then you wait 30 days before the next change.",
+    "steak": "Cooked fish, steak and bread pay best :",
+    "steel": "100 steel in total, paid once (about 198 gold)."
+   },
+   "kind": "news",
+   "published_at": "2026-10-26T19:56:58.724Z",
+   "seen_at": "2026-12-01T12:02:51.319000+00:00",
+   "slug": "v0-27-keep-him-or-fire-him-a-cheat-sheet-for-owners-and-presidents-1170b9",
+   "summary": "https://app.warera.io/article/6ade08f7899288ce9f0bfe36 changed two big things. You now hire workers who roll dice for their wage and skills, and every country picks a government type. This guide shows what to do with both, in pictures. The short version is right here; open a section to see the picture behind it. THE SHORT VERSION Open every new worker's card. Daily profit green: keep him. Red, and",
+   "title": "v0.27",
+   "url": "https://warera.io/en/articles/v0-27-keep-him-or-fire-him-a-cheat-sheet-for-owners-and-presidents-1170b9",
+   "version": "0.27"
   },
   "v0-28-1-beta-6917aa": {
    "category": "official",
@@ -241,7 +333,7 @@
    "version": "0.28"
   }
  },
- "checked_at": "2026-12-01T11:02:04.505000+00:00",
+ "checked_at": "2026-12-01T12:02:51.319000+00:00",
  "version": "0.28.5-beta.1",
  "versions": {
   "0.28.5-beta.1": "2026-12-01T09:46:01.393000+00:00"
