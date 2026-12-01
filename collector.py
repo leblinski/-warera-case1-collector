@@ -20,6 +20,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import updates
 import valuation
 
 ROOT = Path(__file__).resolve().parent
@@ -2335,6 +2336,10 @@ def main(argv=None):
             files += 1
         files += days
         files += write_supply(args.public_dir, args.output.parent, when)
+        try:
+            files += updates.write_updates(args.public_dir, args.archive_dir, when)
+        except Exception as exc:  # watching the news must never cost a run
+            print(f"Update watcher skipped: {exc}", flush=True)
         print(f"Saved {output['health']['transaction_count']} transactions and {files} published files"
               f"{' plus a book snapshot' if books else ''}"
               f"{f'; valued {len(gear)} equipment items' if gear else ''}; status={output['status']}")
