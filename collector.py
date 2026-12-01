@@ -21,6 +21,7 @@ from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import crafters
+import daily
 import traders
 import updates
 import valuation
@@ -2347,14 +2348,19 @@ def main(argv=None):
             files += 1
         files += days
         files += write_supply(args.public_dir, args.output.parent, when)
+        trade_daily, craft_daily = {}, {}
         try:
-            files += crafters.write_crafters(args.public_dir, output, when, args.archive_dir)
+            files += crafters.write_crafters(args.public_dir, output, when, args.archive_dir, daily=craft_daily)
         except Exception as exc:  # extra, like the trader tables
             print(f"Crafter table skipped: {exc}", flush=True)
         try:
-            files += traders.write_traders(args.public_dir, args.archive_dir, output, when)
+            files += traders.write_traders(args.public_dir, args.archive_dir, output, when, daily=trade_daily)
         except Exception as exc:  # the trader tables are extra; the market must still publish
             print(f"Trader tables skipped: {exc}", flush=True)
+        try:  # profit by day and country, from what the two steps above worked out
+            files += daily.write_daily(args.public_dir, output, when, trade_daily, craft_daily)
+        except Exception as exc:
+            print(f"Daily profit skipped: {exc}", flush=True)
         try:  # after the trader and crafter files, which say whose wealth to keep
             files += wealth.write_wealth(lambda proc, params: client.call(proc, params, attempts=1),
                                          args.public_dir, args.archive_dir, when)

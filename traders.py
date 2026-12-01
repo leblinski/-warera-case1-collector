@@ -91,7 +91,7 @@ def load_fills(archive_dir, payload, now, days=WINDOW_DAYS):
     return out
 
 
-def score(fills):
+def score(fills, daily=None):
     """Per (player, good) and per player: profit, wins, sales, trades, holdings."""
     rec = defaultdict(lambda: {"lots": [], "profit": 0.0, "wins": 0, "sales": 0, "trades": 0, "bq": 0.0, "bg": 0.0,
                                "sq": 0.0, "sg": 0.0, "unmatched_g": 0.0, "fills": []})
@@ -114,6 +114,9 @@ def score(fills):
             if matched >= q * 0.5:
                 gain = matched * p - cost
                 r["profit"] += gain; r["sales"] += 1; r["wins"] += gain > 0
+                if daily is not None:   # realised profit by the UTC day of the sale
+                    d = daily.setdefault(s, {}); day = datetime.fromtimestamp(t, timezone.utc).date().isoformat()
+                    d[day] = d.get(day, 0.0) + gain
     per_good, overall = defaultdict(dict), defaultdict(lambda: {"profit": 0.0, "wins": 0, "sales": 0, "trades": 0,
                                                                   "goods": 0, "volume": 0.0, "sg": 0.0, "unmatched_g": 0.0})
     for (pid, good), r in rec.items():
@@ -132,9 +135,9 @@ def _row(pid, r, extra=None):
     return out | (extra or {})
 
 
-def build(archive_dir, payload, now):
+def build(archive_dir, payload, now, daily=None):
     fills = load_fills(archive_dir, payload, now)
-    per_good, overall = score(fills)
+    per_good, overall = score(fills, daily)
     ranked = sorted(overall.items(), key=lambda kv: kv[1]["profit"], reverse=True)
     rank = {pid: i + 1 for i, (pid, o) in enumerate(ranked)}
     top_ids = {pid for pid, _ in ranked[:TOP_OVERALL]}
@@ -164,8 +167,8 @@ def build(archive_dir, payload, now):
     return overall_feed, goods, everyone
 
 
-def write_traders(public_dir, archive_dir, payload, now):
-    overall, goods, everyone = build(archive_dir, payload, now)
+def write_traders(public_dir, archive_dir, payload, now, daily=None):
+    overall, goods, everyone = build(archive_dir, payload, now, daily)
     pub = Path(public_dir)
     (pub / "traders_all.json").parent.mkdir(parents=True, exist_ok=True)
     (pub / "traders_all.json").write_text(json.dumps(everyone, separators=(",", ":")), encoding="utf-8")

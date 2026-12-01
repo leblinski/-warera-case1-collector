@@ -107,7 +107,7 @@ def _day_market(agg):
     return {g: (v[1] / v[0] if v[0] else None) for g, v in agg["market"].items()}
 
 
-def score(days, now, since, n_days, seed=()):
+def score(days, now, since, n_days, seed=(), daily=None):
     """Each crafter's result, day by day: every gear sale uses up the steel and scrap that player
     had already bought, oldest first, at what they paid; what they had not bought (older stock,
     their own production, scrap from worn gear) is valued at that day's market price. `seed`
@@ -129,6 +129,7 @@ def score(days, now, since, n_days, seed=()):
         aimed_by[pid] = aimed
     crafters = {pid for pid, r in tot["players"].items() if r[6]}
     lots = defaultdict(lambda: {"steel": [], "scraps": []})       # per player: [[qty, price], ...] oldest first
+    by_day = defaultdict(dict)                                    # per player: {day: gear sold - its materials}
     cost = defaultdict(float); bought_short = defaultdict(lambda: [0.0, 0.0]); used_steel = defaultdict(float)
 
     def take(pid, good, qty, fallback):
@@ -165,6 +166,8 @@ def score(days, now, since, n_days, seed=()):
             c_steel, short_steel = take(pid, "steel", need_steel, mkt["steel"])
             c_scrap, short_scrap = take(pid, "scraps", need_scrap, mkt["scraps"])
             if in_window:
+                rev_day = sum(v[1] for slots in r[6].values() for v in slots.values())
+                by_day[pid][day] = by_day[pid].get(day, 0.0) + rev_day - c_steel - c_scrap
                 cost[pid] += c_steel + c_scrap
                 used_steel[pid] += need_steel
                 bought_short[pid][0] += need_scrap; bought_short[pid][1] += short_scrap
@@ -184,6 +187,9 @@ def score(days, now, since, n_days, seed=()):
         rows.append([pid, round(sq), round(sg / sq, 4) if sq else None, round(cq), round(cg / cq, 4) if cq else None,
                      1 if own_scrap else 0, pieces, tiers, round(rev), round(cost[pid]), round(rev - cost[pid]), round(left)])
     rows.sort(key=lambda row: row[8], reverse=True)
+    if daily is not None:
+        for row in rows:
+            daily[row[0]] = by_day.get(row[0], {})
     mk = _day_market(tot)
     return {"generated_at": now.isoformat(), "from": since.isoformat(), "window_days": n_days,
             "market": {"steel": mk["steel"] and round(mk["steel"], 5), "scraps": mk["scraps"] and round(mk["scraps"], 5)},
@@ -283,7 +289,7 @@ def write_crafting_days(archive_dir, now, keep=LONG_DAYS + 17):
     return written
 
 
-def build_long(archive_dir, payload, now, days=LONG_DAYS):
+def build_long(archive_dir, payload, now, days=LONG_DAYS, daily=None):
     """The last `days` days: finished days from their archived totals, today from the caches,
     and SEED_DAYS before them as starting stock."""
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -293,14 +299,14 @@ def build_long(archive_dir, payload, now, days=LONG_DAYS):
     after = datetime.fromisoformat(last + "T00:00:00+00:00") + timedelta(days=1) if last else since
     window += [d for d in from_payload(payload, after) if d[0] > (last or "")]
     seed = _archived(archive_dir, (since - timedelta(days=SEED_DAYS)).date().isoformat(), since.date().isoformat())
-    return score(window, now, since, days, seed)
+    return score(window, now, since, days, seed, daily)
 
 
-def write_crafters(public_dir, payload, now, archive_dir=None):
+def write_crafters(public_dir, payload, now, archive_dir=None, daily=None):
     Path(public_dir).mkdir(parents=True, exist_ok=True)
     (Path(public_dir) / "crafters.json").write_text(json.dumps(build(payload, now, archive_dir), separators=(",", ":")), encoding="utf-8")
     if archive_dir is None:
         return 1
     write_crafting_days(archive_dir, now)
-    (Path(public_dir) / "crafters30.json").write_text(json.dumps(build_long(archive_dir, payload, now), separators=(",", ":")), encoding="utf-8")
+    (Path(public_dir) / "crafters30.json").write_text(json.dumps(build_long(archive_dir, payload, now, daily=daily), separators=(",", ":")), encoding="utf-8")
     return 2
