@@ -2347,7 +2347,7 @@ def main(argv=None):
         files += days
         files += write_supply(args.public_dir, args.output.parent, when)
         try:
-            files += crafters.write_crafters(args.public_dir, output, when)
+            files += crafters.write_crafters(args.public_dir, output, when, args.archive_dir)
         except Exception as exc:  # extra, like the trader tables
             print(f"Crafter table skipped: {exc}", flush=True)
         try:

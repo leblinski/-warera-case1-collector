@@ -55,3 +55,39 @@ class Crafters(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CraftersOverTime(unittest.TestCase):
+    """Materials are costed oldest first: bought cheap early and crafted late is cheap."""
+
+    def test_oldest_purchase_is_used_first(self):
+        day = lambda d: (NOW - timedelta(days=d)).isoformat().replace('+00:00', 'Z')
+        pay = {'commodities': {
+                   'steel': {'trades': [dict(sold_at=day(5), unit_price=1.0, quantity=16, seller_id='m', buyer_id='ann'),
+                                        dict(sold_at=day(1), unit_price=3.0, quantity=16, seller_id='m', buyer_id='ann')]},
+                   'scraps': {'trades': [dict(sold_at=day(5), unit_price=0.25, quantity=486, seller_id='m', buyer_id='ann')]}},
+               'categories': {'boots5': {'tier': 5, 'slot': 'boots', 'transactions': [dict(sold_at=day(1), seller_id='ann', money=200.0, quantity=1)]}}}
+        b = crafters.build(pay, NOW)
+        ann = {r[0]: dict(zip(b['columns'], r)) for r in b['crafters']}['ann']
+        self.assertEqual(ann['materials'], round(486 * 0.25 + 16 * 1.0))     # the cheap steel, not the dear or the average
+        self.assertEqual(ann['steel_left'], 16)                              # the dear steel is still there
+
+    def test_thirty_days_from_archived_days(self):
+        import gzip, json, tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            arch = Path(tmp)
+            (arch / 'trades').mkdir()
+            for d, price in (('2026-11-20', 1.0), ('2026-11-25', 2.0)):
+                rec = {'date': d, 'items': ['steel', 'scraps'], 'users': ['ann', 'm'],
+                       'columns': ['item', 'unit_price', 'second_of_day', 'quantity', 'seconds_on_market', 'seller', 'buyer', 'id', 'seller_for', 'buyer_for'],
+                       'sales': [[0, price, 10, 16, 0, 1, 0, 'a' + d, None, None], [1, 0.25, 11, 486, 0, 1, 0, 'b' + d, None, None]]}
+                with gzip.open(arch / 'trades' / f'{d}.json.gz', 'wt') as h:
+                    json.dump(rec, h)
+                (arch / f'{d}.json').write_text(json.dumps({'sales': [{'item_code': 'boots5', 'seller_id': 'ann', 'money': 200.0, 'quantity': 1}]}))
+            self.assertEqual(crafters.write_crafting_days(arch, NOW), 2)
+            body = crafters.build_long(arch, {'commodities': {}, 'categories': {}}, NOW)
+            ann = {r[0]: dict(zip(body['columns'], r)) for r in body['crafters']}['ann']
+            self.assertEqual(ann['pieces'], 2)
+            self.assertEqual(ann['materials'], round(2 * 486 * 0.25 + 16 * 1.0 + 16 * 2.0))
+            self.assertEqual(body['window_days'], 30)
