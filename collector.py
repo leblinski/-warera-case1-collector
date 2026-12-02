@@ -21,6 +21,7 @@ from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import alliances
+import cases
 import crafters
 import daily
 import traders
@@ -2367,6 +2368,11 @@ def main(argv=None):
                                          args.public_dir, args.archive_dir, when)
         except Exception as exc:
             print(f"Wealth skipped: {exc}", flush=True)
+        try:  # case openings, dismantles and crafts since the last run
+            files += cases.write_cases(lambda proc, params: client.call(proc, params, attempts=1),
+                                       args.public_dir, args.archive_dir, output, when)
+        except Exception as exc:
+            print(f"Cases skipped: {exc}", flush=True)
         try:  # alliance names, members and logos, refreshed once a day
             files += alliances.write_alliances(lambda proc, params: client.call(proc, params, attempts=1),
                                                args.public_dir, args.archive_dir, when)
