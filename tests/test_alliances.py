@@ -21,7 +21,7 @@ class Alliances(unittest.TestCase):
     def call(self, proc, params):
         self.calls.append(proc)
         if proc == 'country.getAllCountries':
-            return [{'_id': 'uk', 'allianceId': 'a1'}, {'_id': 'fr', 'allianceId': 'a1'}, {'_id': 'de'}]
+            return [{'_id': 'uk', 'allianceId': 'a1', 'code': 'gb'}, {'_id': 'fr', 'allianceId': 'a1', 'code': 'fr'}, {'_id': 'de', 'code': 'de'}]
         return {'name': 'Pact', 'avatarUrl': 'https://media.example/a1-1.png'}
 
     def fetch(self, url):
@@ -37,7 +37,8 @@ class Alliances(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)                      # not asked again within the day
         alliances.write_alliances(self.call, self.pub, self.arch, NOW + timedelta(days=1), fetch=self.fetch)
         self.assertEqual(len(self.calls), 4)
-        self.assertEqual(len(self.fetches), 1)                    # same address: logo not downloaded again
+        self.assertEqual(len(self.fetches), 4)                    # logo + 3 flags once; nothing again
+        self.assertEqual(sorted(f.name for f in (self.pub / 'flags').iterdir()), ['de.svg', 'fr.svg', 'gb.svg'])
 
     def test_failed_download_does_not_fail(self):
         def bad(url):
