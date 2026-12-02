@@ -1,0 +1,24 @@
+<svg width="32" height="24" viewBox="0 0 32 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g clip-path="url(#clip0_1_2406)">
+<mask id="mask0_1_2406" style="mask-type:luminance" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="24">
+<rect width="32" height="24" fill="white"/>
+</mask>
+<g mask="url(#mask0_1_2406)">
+<path fill-rule="evenodd" clip-rule="evenodd" d="M0 0V24H32V0H0Z" fill="#CEDCDF"/>
+<mask id="mask1_1_2406" style="mask-type:luminance" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="24">
+<path fill-rule="evenodd" clip-rule="evenodd" d="M0 0V24H32V0H0Z" fill="white"/>
+</mask>
+<g mask="url(#mask1_1_2406)">
+<path fill-rule="evenodd" clip-rule="evenodd" d="M0 3V6H32V3H0Z" fill="#264892"/>
+<path fill-rule="evenodd" clip-rule="evenodd" d="M0 18V21H32V18H0Z" fill="#264892"/>
+<path d="M20.7582 14.9386H11.3812L16.1156 6.62029L20.7582 14.9386ZM13.0209 13.9299H19.1537L16.1068 8.46013L13.0209 13.9299Z" fill="#264892"/>
+<path d="M20.681 9.07652H11.264L16.136 17.1615L20.681 9.07652ZM13.0511 10.0502H19.0452L16.1097 15.5316L13.0511 10.0502Z" fill="#264892"/>
+</g>
+</g>
+</g>
+<defs>
+<clipPath id="clip0_1_2406">
+<rect width="32" height="24" fill="white"/>
+</clipPath>
+</defs>
+</svg>

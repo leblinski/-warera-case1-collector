@@ -1,0 +1,28 @@
+<svg width="32" height="24" viewBox="0 0 32 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g clip-path="url(#clip0_1_4470)">
+<mask id="mask0_1_4470" style="mask-type:luminance" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="24">
+<rect width="32" height="24" fill="white"/>
+</mask>
+<g mask="url(#mask0_1_4470)">
+<path fill-rule="evenodd" clip-rule="evenodd" d="M0 0V24H32V0H0Z" fill="#CEDCDF"/>
+<mask id="mask1_1_4470" style="mask-type:luminance" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="24">
+<path fill-rule="evenodd" clip-rule="evenodd" d="M0 0V24H32V0H0Z" fill="white"/>
+</mask>
+<g mask="url(#mask1_1_4470)">
+<path d="M16 8.1748C18.1125 8.1748 19.8252 9.88751 19.8252 12C19.8252 14.1125 18.1125 15.8252 16 15.8252C13.8875 15.8252 12.1748 14.1125 12.1748 12C12.1748 9.88751 13.8875 8.1748 16 8.1748Z" stroke="#1B292B" stroke-width="0.35"/>
+<path d="M16 9C16.7712 9 17.4744 9.29134 18.0059 9.76953C18.6161 10.3187 19 11.1144 19 12C19 13.6569 17.6569 15 16 15C14.3431 15 13 13.6569 13 12C13 10.9919 13.4972 10.0996 14.2598 9.55566C14.7505 9.20566 15.3513 9 16 9ZM16 9.34961C15.4305 9.34961 14.9027 9.52926 14.4707 9.83496C13.7925 10.3149 13.3496 11.1059 13.3496 12C13.3496 13.4636 14.5364 14.6504 16 14.6504C17.4636 14.6504 18.6504 13.4636 18.6504 12C18.6504 11.2439 18.3332 10.5619 17.8252 10.0791C17.35 9.62751 16.7073 9.34961 16 9.34961Z" fill="#1B292B"/>
+<path fill-rule="evenodd" clip-rule="evenodd" d="M0 0V8H32V0H0Z" fill="#B33F42"/>
+<path fill-rule="evenodd" clip-rule="evenodd" d="M0 16V24H32V16H0Z" fill="#264892"/>
+<path d="M14.6166 10.0022L14.9012 10.4133C14.2413 10.8701 13.9427 11.4065 14.1865 12.3166C14.428 13.2179 14.9946 13.6653 15.9377 13.6981L15.9204 14.1978C14.7582 14.1574 13.9733 13.6812 13.6747 12.5668C13.3784 11.4611 13.7749 10.5849 14.6166 10.0022Z" fill="#619E5C"/>
+<path fill-rule="evenodd" clip-rule="evenodd" d="M16 12.315L15.1183 12.9135L15.4151 11.89L14.5734 11.2365L15.6385 11.2025L16 10.2L16.3615 11.2025L17.4266 11.2365L16.5849 11.89L16.8817 12.9135L16 12.315Z" fill="#C2A977"/>
+<path d="M17.1676 10.1759C17.1676 10.1759 18.2938 10.9556 17.8887 12.4674C17.4836 13.9792 15.9048 14.034 15.9048 14.034" stroke="#619E5C" stroke-width="0.5"/>
+<path d="M14.5641 9.04373L15.0309 9.76195L14.5641 9.04373Z" fill="#CEDCDF"/>
+</g>
+</g>
+</g>
+<defs>
+<clipPath id="clip0_1_4470">
+<rect width="32" height="24" fill="white"/>
+</clipPath>
+</defs>
+</svg>
