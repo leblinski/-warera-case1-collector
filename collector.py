@@ -23,6 +23,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import alliances
 import cases
 import reach
+import resting
 import crafters
 import daily
 import traders
@@ -2410,6 +2411,10 @@ def main(argv=None):
             files += updates.write_updates(args.public_dir, args.archive_dir, when)
         except Exception as exc:  # watching the news must never cost a run
             print(f"Update watcher skipped: {exc}", flush=True)
+        try:  # resting-spot odds: daily, and at the first run after a new game version
+            files += resting.write_resting(args.public_dir, args.archive_dir, args.books_dir, output, when)
+        except Exception as exc:
+            print(f"Resting odds skipped: {exc}", flush=True)
         print(f"Saved {output['health']['transaction_count']} transactions and {files} published files"
               f"{' plus a book snapshot' if books else ''}"
               f"{f'; valued {len(gear)} equipment items' if gear else ''}; status={output['status']}")
