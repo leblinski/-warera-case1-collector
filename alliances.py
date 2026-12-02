@@ -5,6 +5,9 @@ saved leaderboard image would lose them. A copy here is served from this site, w
 About a dozen requests a day: the countries list and one lookup per alliance; a logo is
 downloaded again only when its address changes.
 
+Country flags the same way: each fetched once (when first seen) into data/archive/flags and
+served as public/flags/<code>.svg.
+
 State and logos in data/archive/alliances (committed); public/alliances.json and
 public/alliances/<file> are rewritten every run. Nothing here can fail a run.
 """
@@ -34,10 +37,29 @@ def _ext(url):
     return "." + m.group(1).lower() if m else ".png"
 
 
+FLAG_URL = "https://media.warera.io/images/flags/{}.svg"
+
+
+def mirror_flags(countries, fetch, flags):
+    """Each country's flag, fetched once; a failed one is tried again next refresh."""
+    flags.mkdir(parents=True, exist_ok=True)
+    for c in countries or []:
+        code = str(c.get("code") or "").lower()
+        if re.fullmatch(r"[a-z]{2,3}", code) and not (flags / f"{code}.svg").exists():
+            try:
+                (flags / f"{code}.svg").write_bytes(fetch(FLAG_URL.format(code)))
+            except Exception:
+                pass
+
+
 def refresh(call, fetch, store, old):
     countries = call("country.getAllCountries", {})
     if isinstance(countries, dict):
         countries = countries.get("items") or []
+    try:
+        mirror_flags(countries, fetch, store.parent / "flags")
+    except OSError:
+        pass
     members = {}
     for c in countries or []:
         if c.get("allianceId") and c.get("_id"):
@@ -76,13 +98,19 @@ def write_alliances(call, public_dir, archive_dir, now, fetch=fetch_bytes):
     except (OSError, ValueError):
         state = {"alliances": {}}
     checked = state.get("checked_at")
-    if not checked or now - datetime.fromisoformat(checked) >= REFRESH or not state.get("alliances"):
+    if (not checked or now - datetime.fromisoformat(checked) >= REFRESH or not state.get("alliances")
+            or not any((Path(archive_dir) / "flags").glob("*.svg"))):
         got = refresh(call, fetch, store, state.get("alliances") or {})
         if got:
             state = {"checked_at": now.isoformat(), "alliances": got}
             state_path.write_text(json.dumps(state, separators=(",", ":"), sort_keys=True), encoding="utf-8")
     pub = Path(public_dir) / "alliances"
     pub.mkdir(parents=True, exist_ok=True)
+    flags, pub_flags, n_flags = Path(archive_dir) / "flags", Path(public_dir) / "flags", 0
+    if flags.is_dir():
+        pub_flags.mkdir(parents=True, exist_ok=True)
+        for f in flags.glob("*.svg"):
+            shutil.copyfile(f, pub_flags / f.name); n_flags += 1
     feed = {}
     for aid, e in (state.get("alliances") or {}).items():
         logo = None
@@ -93,4 +121,4 @@ def write_alliances(call, public_dir, archive_dir, now, fetch=fetch_bytes):
     (Path(public_dir) / "alliances.json").write_text(
         json.dumps({"generated_at": now.isoformat(), "checked_at": state.get("checked_at"), "alliances": feed},
                    separators=(",", ":")), encoding="utf-8")
-    return 1 + sum(1 for v in feed.values() if v["logo"])
+    return 1 + sum(1 for v in feed.values() if v["logo"]) + n_flags
