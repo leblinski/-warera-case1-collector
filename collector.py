@@ -119,6 +119,11 @@ COMMODITY_TRADE_ATTEMPTS = 2
 # they are resolved a slice at a time, busiest first, and kept.
 USER_NAME_BUDGET_SECONDS = 45
 USER_NAME_REFRESH_DAYS = 14
+# Names of accounts no longer trading would otherwise never be asked again: a renamed or
+# deleted (anonymised) account kept its old name for good. A few dozen of the longest-unchecked
+# are re-read each run, so every name is at most a few days past its refresh window.
+USER_NAME_SWEEP = 50
+USER_NAME_SWEEP_SECONDS = 30
 # An order priced far away from the item is not a position, it is a placeholder. One unit of
 # fish at 999999 outweighed every real order in the game when weighted by notional.
 OFF_MARKET_BAND = 2.0
@@ -1057,6 +1062,24 @@ def collect_user_names(client, payload, previous, now):
         # Only what a ledger shows. The rest of getUserLite is that account's private
         # bookkeeping - last connection, notification checkpoints - and is none of ours.
         users[uid] = {"username": name, "country": raw.get("country"), "fetched_at": stamp(now)}
+    sweep = sorted((uid for uid, row in users.items()
+                    if row.get("fetched_at") and parse_time(row["fetched_at"]) <= stale),
+                   key=lambda uid: users[uid]["fetched_at"])[:USER_NAME_SWEEP]
+    started = time.monotonic()
+    for uid in sweep:
+        remaining = (client.deadline - time.monotonic()) if getattr(client, "deadline", None) is not None else None
+        if time.monotonic() - started >= USER_NAME_SWEEP_SECONDS or (remaining is not None and remaining < 30):
+            break
+        try:
+            raw = client.call("user.getUserLite", {"userId": uid}, attempts=1)
+        except (CollectionError, ApiError):
+            raw = None
+        name = raw.get("username") if isinstance(raw, dict) else None
+        if isinstance(name, str) and name:
+            users[uid] = {"username": name, "country": raw.get("country"), "fetched_at": stamp(now)}
+        else:
+            # not answered: keep the name, move it to the back of the queue
+            users[uid] = {**users[uid], "fetched_at": stamp(now)}
     return users
 
 
