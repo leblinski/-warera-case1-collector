@@ -22,6 +22,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import alliances
 import cases
+import reach
 import crafters
 import daily
 import traders
@@ -2396,6 +2397,10 @@ def main(argv=None):
                                        args.public_dir, args.archive_dir, output, when)
         except Exception as exc:
             print(f"Cases skipped: {exc}", flush=True)
+        try:  # how resting orders fare by good (price reaching them, others stepping in front), daily
+            files += reach.write_reach(args.public_dir, args.archive_dir, args.books_dir, when)
+        except Exception as exc:
+            print(f"Reach odds skipped: {exc}", flush=True)
         try:  # alliance names, members and logos, refreshed once a day
             files += alliances.write_alliances(lambda proc, params: client.call(proc, params, attempts=1),
                                                args.public_dir, args.archive_dir, when)
