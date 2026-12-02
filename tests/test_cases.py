@@ -48,12 +48,14 @@ class Cases(unittest.TestCase):
                      'craftItem': [tx(6, 'craftItem', 'sniper', t(5), pid='bob', scraps=162, skills={'attack': 120})]})
         gear = {'boots1': {'level': 1.5, 'rolls': {'armor=5': {'price': 1.6}}}, 'knife': {'level': 2.0, 'rolls': {}},
                 'sniper': {'level': 30.0, 'rolls': {}}}
-        pay = {'commodities': {'case1': {'price': 3.0}, 'scraps': {'price': 0.25}, 'steel': {'price': 2.0},
-                               'case2': {'price': 9.0}}}
-        cases.collect(feed, self.arch, NOW)
+        pay = {'commodities': {'case1': {'price': 3.0, 'trades': [
+                                   {'sold_at': '2026-12-02T10:00:00Z', 'unit_price': 2.5, 'quantity': 2, 'seller_id': 'mkt', 'buyer_id': 'ann'},
+                                   {'sold_at': '2026-12-02T11:05:00Z', 'unit_price': 2.8, 'quantity': 1, 'seller_id': 'mkt', 'buyer_id': 'zed'}]},
+                               'scraps': {'price': 0.25}, 'steel': {'price': 2.0}, 'case2': {'price': 9.0}}}
+        cases.collect(feed, self.arch, NOW, payload=pay)
         # a second run with one newer opening reads just that one
         feed.streams['case1'].insert(0, tx(9, 'open', 'helmet1', t(9)))
-        state, read = cases.collect(feed, self.arch, NOW)
+        state, read = cases.collect(feed, self.arch, NOW, payload=pay)
         self.assertEqual(read['case1'], 1)
         self.assertEqual(read['dis'], 0)
         body = cases.build(self.arch, pay, gear, NOW)['windows']['7']
@@ -62,7 +64,11 @@ class Cases(unittest.TestCase):
         self.assertEqual(body['dismantled'], {'boots1': [1, 6]})
         rows = {r[0]: dict(zip(body['player_columns'], r)) for r in body['players']}
         self.assertEqual(rows['ann']['case1'], 3)
-        self.assertAlmostEqual(rows['ann']['cases_cost'], 9.0)
+        # opened at 11:02 and 11:03 (last fill 2.5 at 10:00... then 2.8 at 11:05) and 11:09 (2.8)
+        self.assertAlmostEqual(rows['ann']['cases_cost'], 2.5 + 2.5 + 2.8)
+        self.assertEqual(rows['ann']['cases_bought'], 2)
+        self.assertAlmostEqual(rows['ann']['cases_paid'], 5.0)
+        self.assertAlmostEqual(p['cost_at_opening'], (2.5 + 2.5 + 2.8) / 3, places=4)
         self.assertEqual(rows['ann']['scraps_from_dismantles'], 6)
         self.assertEqual(rows['bob']['crafted'], 1)
         self.assertEqual(rows['bob']['steel_into_crafts'], 8)          # tier 4: 2^3
