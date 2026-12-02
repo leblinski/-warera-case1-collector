@@ -11,8 +11,14 @@ folds it into day totals (data/archive/cases/<day>.json.gz, committed):
   dis     {code: [pieces, scraps]}               dismantled
   craft   {code: [pieces, scraps]}               crafted (scraps only; steel by the recipe)
   craftr  {code: {roll: n}}                      the rolls crafted pieces came out with
-  players {id: {"o": {case: n}, "oc": {code: n}, "d": {code: n}, "ds": scraps,
-                "c": {code: n}, "cs": scraps}}
+  ocost   {case: [n, gold]}                      openings priced at the case's market price then
+  players {id: {"o": {case: n}, "ov": {case: [n, gold]}, "oc": {code: n}, "d": {code: n},
+                "ds": scraps, "c": {code: n}, "cs": scraps}}
+
+A case is costed at what it was trading for when it was opened (the last market fill at or
+before that moment, from the collector's own fills), whether the player bought it or it
+dropped: either way that is what opening it gave up. What they actually paid for cases they
+bought, and got for ones they sold, comes from their own market trades.
 
 Toolboxes are left out. Coverage starts when this began; if a run cannot read all the way
 back to the last one (time or page cap), the gap is recorded rather than guessed.
@@ -23,6 +29,7 @@ steel at theirs. Nothing here can fail a run.
 """
 from __future__ import annotations
 
+import bisect
 import gzip
 import json
 import time
@@ -66,7 +73,24 @@ def _player(day, pid):
     return day["players"].setdefault(pid, {})
 
 
-def fold(day, stream, raw):
+def price_book(payload):
+    """case -> ([epoch seconds], [unit price]) of its market fills, oldest first."""
+    out = {}
+    for case in CASES:
+        fills = sorted((_ts(t["sold_at"]).timestamp(), float(t["unit_price"]))
+                       for t in (payload or {}).get("commodities", {}).get(case, {}).get("trades") or []
+                       if t.get("unit_price"))
+        out[case] = ([f[0] for f in fills], [f[1] for f in fills])
+    return out
+
+
+def price_at(book, case, at, fallback=None):
+    ts, ps = book.get(case, ([], []))
+    i = bisect.bisect_right(ts, at.timestamp())
+    return ps[i - 1] if i else (ps[0] if ps else fallback)
+
+
+def fold(day, stream, raw, price=None):
     """One transaction into its day's totals."""
     item = raw.get("item") or {}
     code, pid = item.get("code"), raw.get("buyerId") or raw.get("sellerId")
@@ -76,9 +100,13 @@ def fold(day, stream, raw):
         rolls = day["open"].setdefault(stream, {}).setdefault(code, {})
         k = roll_key(item.get("skills"))
         rolls[k] = rolls.get(k, 0) + 1
+        if price is not None:
+            c = day.setdefault("ocost", {}).setdefault(stream, [0, 0.0]); c[0] += 1; c[1] += price
         if pid:
             p = _player(day, pid)
             p.setdefault("o", {})[stream] = p.get("o", {}).get(stream, 0) + 1
+            if price is not None:
+                v = p.setdefault("ov", {}).setdefault(stream, [0, 0.0]); v[0] += 1; v[1] += price
             p.setdefault("oc", {})[code] = p.get("oc", {}).get(code, 0) + 1
         return
     scraps = float(raw.get("quantity") or 0) if raw.get("itemCode") == "scraps" else 0.0
@@ -144,7 +172,7 @@ def _save_day(store, day, body):
         json.dump(body, f, separators=(",", ":"), sort_keys=True)
 
 
-def collect(call, archive_dir, now, budget=BUDGET_SECONDS):
+def collect(call, archive_dir, now, budget=BUDGET_SECONDS, payload=None):
     store = Path(archive_dir) / "cases"
     store.mkdir(parents=True, exist_ok=True)
     state_path = store / "state.json"
@@ -154,6 +182,8 @@ def collect(call, archive_dir, now, budget=BUDGET_SECONDS):
         state = {"streams": {}, "gaps": [], "since": now.isoformat()}
     deadline = time.monotonic() + budget
     days, read = {}, {}
+    book = price_book(payload)
+    now_price = {c: ((payload or {}).get("commodities", {}).get(c, {}) or {}).get("price") for c in CASES}
     for name, params in STREAMS:
         last = state["streams"].get(name)
         try:
@@ -164,7 +194,7 @@ def collect(call, archive_dir, now, budget=BUDGET_SECONDS):
         for raw in rows:
             day = raw["createdAt"][:10]
             body = days.get(day) or days.setdefault(day, _load_day(store, day))
-            fold(body, name, raw)
+            fold(body, name, raw, price_at(book, name, _ts(raw["createdAt"]), now_price.get(name)) if name in CASES else None)
         if not complete and last and rows:
             state["gaps"].append([name, last.get("at"), rows[-1]["createdAt"]])
         state["streams"][name] = marker
@@ -204,6 +234,8 @@ def _merge_days(store, first, last):
         for key in ("dis", "craft"):
             for code, (n, s) in d[key].items():
                 a = tot[key].setdefault(code, [0, 0.0]); a[0] += n; a[1] += s
+        for case, (n, g) in (d.get("ocost") or {}).items():
+            c = tot.setdefault("ocost", {}).setdefault(case, [0, 0.0]); c[0] += n; c[1] += g
         for code, rolls in (d.get("craftr") or {}).items():
             t = tot["craftr"].setdefault(code, {})
             for k, n in rolls.items():
@@ -215,21 +247,25 @@ def _merge_days(store, first, last):
                     q.setdefault(k, {})[code] = q.get(k, {}).get(code, 0) + n
             for k in ("ds", "cs"):
                 q[k] = q.get(k, 0.0) + (p.get(k) or 0.0)
+            for case, (n, g) in (p.get("ov") or {}).items():
+                v = q.setdefault("ov", {}).setdefault(case, [0, 0.0]); v[0] += n; v[1] += g
     return tot, covered
 
 
-def _scrap_trades(payload, since):
-    """Scraps each player sold and bought on the market since `since`, from the collector's fills."""
-    sold, bought = defaultdict(float), defaultdict(float)
-    for t in (payload.get("commodities", {}).get("scraps", {}).get("trades") or []):
-        if _ts(t["sold_at"]) < since:
+def _market(fills, since):
+    """Each player's own market trades in scraps and cases since `since`:
+    {good: {"sold": {pid: [qty, gold]}, "bought": {pid: [qty, gold]}}}."""
+    out = {g: {"sold": defaultdict(lambda: [0.0, 0.0]), "bought": defaultdict(lambda: [0.0, 0.0])}
+           for g in ("scraps",) + CASES}
+    t0 = since.timestamp()
+    for t, good, price, qty, s, b in fills:
+        if good not in out or t < t0 or (s and b and s == b):
             continue
-        q = float(t.get("quantity") or 0)
-        if t.get("seller_id") and t.get("seller_for") in (None, "?"):
-            sold[t["seller_id"]] += q
-        if t.get("buyer_id") and t.get("buyer_for") in (None, "?"):
-            bought[t["buyer_id"]] += q
-    return sold, bought
+        if s:
+            a = out[good]["sold"][s]; a[0] += qty; a[1] += qty * price
+        if b:
+            a = out[good]["bought"][b]; a[0] += qty; a[1] += qty * price
+    return out
 
 
 def build(archive_dir, payload, gear, now):
@@ -242,10 +278,17 @@ def build(archive_dir, payload, gear, now):
     price = {c: com.get(c, {}).get("price") for c in ("case1", "case2", "scraps", "steel")}
     out = {"generated_at": now.isoformat(), "since": state.get("since"), "gaps": state.get("gaps", [])[-20:],
            "prices": price, "windows": {}}
+    try:
+        from traders import load_fills
+        fills = [f for f in load_fills(archive_dir, payload, now, days=max(WINDOWS)) if f[1] in ("scraps",) + CASES]
+    except Exception:
+        fills = []
     for w in WINDOWS:
         first = (now - timedelta(days=w - 1)).date().isoformat()
         tot, covered = _merge_days(store, first, now.date().isoformat())
-        sold_scr, bought_scr = _scrap_trades(payload, now - timedelta(days=w))
+        mkt = _market(fills, now - timedelta(days=w))
+        sold_scr = {k: v[0] for k, v in mkt["scraps"]["sold"].items()}
+        bought_scr = {k: v[0] for k, v in mkt["scraps"]["bought"].items()}
         val_cache = {}
 
         def value(code, roll):
@@ -272,9 +315,14 @@ def build(archive_dir, payload, gear, now):
                 code_value[code] = cv / cn if cn else None
             best.sort(reverse=True)
             avg = total / priced if priced else None
+            # each opening at the case's price when it was opened; any recorded before that was
+            # kept, at today's
+            cn_, cg_ = (tot.get("ocost") or {}).get(case, [0, 0.0])
+            cost = (cg_ + max(0, n - cn_) * (price.get(case) or 0)) / n if n else None
             payouts[case] = {"opened": n, "priced": priced, "avg_value": avg and round(avg, 4),
                              "case_price": price.get(case) and round(price[case], 4),
-                             "ev": avg is not None and price.get(case) and round(avg - price[case], 4) or None,
+                             "cost_at_opening": cost and round(cost, 4),
+                             "ev": avg is not None and cost and round(avg - cost, 4) or None,
                              "by_tier": dict(by_tier), "items": items,
                              "best": [[c, r, round(v, 3), m] for v, c, r, m in best[:10]]}
         scr, stl = price.get("scraps") or 0.0, price.get("steel") or 0.0
@@ -289,7 +337,13 @@ def build(archive_dir, payload, gear, now):
         for pid, p in tot["players"].items():
             o1, o2 = (p.get("o") or {}).get("case1", 0), (p.get("o") or {}).get("case2", 0)
             got = sum((code_value.get(c) or 0) * n for c, n in (p.get("oc") or {}).items())
-            cost = o1 * (price.get("case1") or 0) + o2 * (price.get("case2") or 0)
+            ov = p.get("ov") or {}
+            cost = sum(ov.get(c, [0, 0.0])[1] + max(0, (p.get("o") or {}).get(c, 0) - ov.get(c, [0, 0.0])[0]) * (price.get(c) or 0)
+                       for c in CASES)
+            bq = sum(mkt[c]["bought"][pid][0] for c in CASES if pid in mkt[c]["bought"])
+            bg = sum(mkt[c]["bought"][pid][1] for c in CASES if pid in mkt[c]["bought"])
+            sq = sum(mkt[c]["sold"][pid][0] for c in CASES if pid in mkt[c]["sold"])
+            sg = sum(mkt[c]["sold"][pid][1] for c in CASES if pid in mkt[c]["sold"])
             dn, ds = sum((p.get("d") or {}).values()), p.get("ds", 0.0)
             cn, cs = sum((p.get("c") or {}).values()), p.get("cs", 0.0)
             steel = sum(STEEL(tier_of(c) or 1) * n for c, n in (p.get("c") or {}).items())
@@ -298,7 +352,8 @@ def build(archive_dir, payload, gear, now):
             players.append([pid, o1, o2, round(got, 2), round(cost, 2), round(got - cost, 2) if (o1 or o2) else 0,
                             dn, round(ds), cn, round(cs), round(steel), round(made, 2), round(mat, 2),
                             round(made - mat, 2) if cn else 0,
-                            round(sold_scr.get(pid, 0.0)), round(bought_scr.get(pid, 0.0))])
+                            round(sold_scr.get(pid, 0.0)), round(bought_scr.get(pid, 0.0)),
+                            round(bq), round(bg, 2), round(sq), round(sg, 2)])
         players.sort(key=lambda r: (r[1] + r[2], r[6]), reverse=True)
         out["windows"][str(w)] = {
             "days": covered, "payouts": payouts, "dismantled": dis, "crafted": craft,
@@ -307,13 +362,14 @@ def build(archive_dir, payload, gear, now):
                        "sold_on_market": round(sum(sold_scr.values())), "bought_on_market": round(sum(bought_scr.values()))},
             "player_columns": ["id", "case1", "case2", "drops_value", "cases_cost", "cases_result",
                                "dismantled", "scraps_from_dismantles", "crafted", "scraps_into_crafts", "steel_into_crafts",
-                               "crafted_value", "craft_materials", "craft_result", "scraps_sold", "scraps_bought"],
+                               "crafted_value", "craft_materials", "craft_result", "scraps_sold", "scraps_bought",
+                               "cases_bought", "cases_paid", "cases_sold", "cases_sold_for"],
             "players": players}
     return out
 
 
 def write_cases(call, public_dir, archive_dir, payload, now, gear=None):
-    state, read = collect(call, archive_dir, now)
+    state, read = collect(call, archive_dir, now, payload=payload)
     if gear is None:
         try:
             gear = json.loads((Path(public_dir) / "gear.json").read_text(encoding="utf-8")).get("items") or {}
