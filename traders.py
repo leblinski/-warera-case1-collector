@@ -46,6 +46,25 @@ NEW_TO_GOOD = 3         # fewer trades than this on a good in the window: "new t
 PRODUCER_SHARE = 0.5    # over half of sold gold with no buy behind it
 
 
+# One-off bursts left out of a player's record, by hand: (player id, good, from, to, why). Only
+# that player's side of those fills is dropped; whoever traded with them keeps theirs.
+EXCLUDED = (
+    ("6a8853699ca0ccc6b450efce", "woodenCase", "2026-11-07T19:40:00+00:00", "2026-11-07T20:10:00+00:00",
+     "BigDihBandito: 6,167 Wooden Cases swept up to 15 (avg 10.25) and dumped at 6.86 within 20 minutes, a ~21k one-off"),
+)
+_EXCL = [(pid, good, datetime.fromisoformat(a).timestamp(), datetime.fromisoformat(b).timestamp()) for pid, good, a, b, _ in EXCLUDED]
+
+
+def _drop_excluded(t, good, s, b):
+    for pid, g, a, z in _EXCL:
+        if g == good and a <= t <= z:
+            if s == pid:
+                s = None
+            if b == pid:
+                b = None
+    return s, b
+
+
 def _personal(tag):
     return tag is None or tag == "?"
 
@@ -75,8 +94,9 @@ def load_fills(archive_dir, payload, now, days=WINDOW_DAYS):
                 s = None
             if bf is not None and len(r) > bf and not _personal(r[bf]):
                 b = None
-            out.append((midnight + r[cols["second_of_day"]], items[r[cols["item"]]], float(r[cols["unit_price"]]),
-                        float(r[cols["quantity"]]), s, b))
+            t, good = midnight + r[cols["second_of_day"]], items[r[cols["item"]]]
+            s, b = _drop_excluded(t, good, s, b)
+            out.append((t, good, float(r[cols["unit_price"]]), float(r[cols["quantity"]]), s, b))
     # Whatever the archive does not hold yet comes from the rolling cache: today, mostly.
     after = (datetime.fromisoformat(last_archived + "T00:00:00+00:00") + timedelta(days=1)).timestamp() if last_archived else 0
     for code, row in payload.get("commodities", {}).items():
@@ -86,6 +106,7 @@ def load_fills(archive_dir, payload, now, days=WINDOW_DAYS):
                 continue
             s = t.get("seller_id") if _personal(t.get("seller_for", "?")) else None
             b = t.get("buyer_id") if _personal(t.get("buyer_for", "?")) else None
+            s, b = _drop_excluded(int(ts), code, s, b)
             out.append((int(ts), code, float(t["unit_price"]), float(t["quantity"]), s, b))
     out.sort(key=lambda f: f[0])
     return out
