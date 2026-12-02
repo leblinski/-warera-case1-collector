@@ -773,6 +773,24 @@ class CollectorTests(unittest.TestCase):
         c.collect_user_names(client, payload, payload['users'], later)
         self.assertTrue(asked)
 
+    def test_an_account_no_longer_trading_still_gets_its_name_rechecked(self):
+        """A renamed or deleted account that stopped trading would keep its old name forever."""
+        asked = []
+
+        class Renamed(FullClient):
+            def call(self, procedure, params=None, attempts=4, timeout=None):
+                if procedure == 'user.getUserLite':
+                    asked.append((params or {}).get('userId'))
+                    return {'username': 'anon_X', 'country': 'uk'}
+                return super().call(procedure, params, attempts)
+
+        old = c.stamp(NOW - timedelta(days=c.USER_NAME_REFRESH_DAYS + 3))
+        users = c.collect_user_names(Renamed(), {}, {'gone': {'username': 'Bandito', 'country': 'uk', 'fetched_at': old},
+                                                     'fresh': {'username': 'Kept', 'country': 'uk', 'fetched_at': c.stamp(NOW)}}, NOW)
+        self.assertEqual(asked, ['gone'])
+        self.assertEqual(users['gone']['username'], 'anon_X')
+        self.assertEqual(users['fresh']['username'], 'Kept')
+
     def test_a_placeholder_order_does_not_outrank_every_real_account(self):
         """One unit of fish parked at 999999 outweighed the whole game when the ranking
         weighed orders by notional, and it would have been named first every run."""
