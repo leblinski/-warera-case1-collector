@@ -1222,7 +1222,7 @@ class CollectorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             books = self._books(tmp, [
                 (0, {'scraps': (0.99, 1.01)}),      # mid 1.00 now
-                (6, {'scraps': (0.79, 0.81)}),      # mid 0.80 -> +25%
+                (4, {'scraps': (0.79, 0.81)}),      # mid 0.80 -> +25%
                 (12, {'scraps': (1.24, 1.26)}),     # mid 1.25 -> -20%
                 (24, {'scraps': (0.49, 0.51)}),     # mid 0.50 -> +100%
                 (48, {'scraps': (1.99, 2.01)}),     # mid 2.00 -> -50%
@@ -1232,22 +1232,50 @@ class CollectorTests(unittest.TestCase):
             self.assertEqual(t['measure'], 'mid')
             w = t['goods']['scraps']['windows']
             self.assertEqual(t['goods']['scraps']['mid'], 1.0)
-            self.assertAlmostEqual(w['6']['pct'], 25.0, places=3)
+            self.assertAlmostEqual(w['4']['pct'], 25.0, places=3)
             self.assertAlmostEqual(w['12']['pct'], -20.0, places=3)
             self.assertAlmostEqual(w['24']['pct'], 100.0, places=3)
             self.assertAlmostEqual(w['48']['pct'], -50.0, places=3)
             self.assertAlmostEqual(w['168']['pct'], 150.0, places=3)
+
+    def test_trend_reaches_from_half_an_hour_to_a_month(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            books = self._books(tmp, [
+                (0, {'scraps': (0.99, 1.01)}),      # mid 1.00 now
+                (0.5, {'scraps': (0.49, 0.51)}),    # +100%
+                (1, {'scraps': (1.99, 2.01)}),      # -50%
+                (4, {'scraps': (0.79, 0.81)}),      # +25%
+                (720, {'scraps': (0.39, 0.41)}),    # +150%
+            ])
+            t = c.build_trend(books, NOW)
+            w = t['goods']['scraps']['windows']
+            self.assertIn('0.5', t['windows_hours'])
+            self.assertAlmostEqual(w['0.5']['pct'], 100.0, places=3)
+            self.assertAlmostEqual(w['1']['pct'], -50.0, places=3)
+            self.assertAlmostEqual(w['4']['pct'], 25.0, places=3)
+            self.assertAlmostEqual(w['720']['pct'], 150.0, places=3)
+
+    def test_half_an_hour_is_not_measured_against_an_hour_ago(self):
+        """A short window strays by a third of itself at most, not the long windows' 45 minutes."""
+        with tempfile.TemporaryDirectory() as tmp:
+            books = self._books(tmp, [
+                (0, {'steel': (1.0, 1.0)}),
+                (1, {'steel': (2.0, 2.0)}),     # 30 minutes adrift of the half-hour mark
+            ])
+            w = c.build_trend(books, NOW)['goods']['steel']['windows']
+            self.assertIsNone(w['0.5'])
+            self.assertAlmostEqual(w['1']['pct'], -50.0, places=3)
 
     def test_trend_says_nothing_rather_than_reaching_past_the_tolerance(self):
         """A window with no snapshot near it is unknown, not zero and not the next one along."""
         with tempfile.TemporaryDirectory() as tmp:
             books = self._books(tmp, [
                 (0, {'steel': (1.0, 1.0)}),
-                (6, {'steel': (2.0, 2.0)}),
+                (4, {'steel': (2.0, 2.0)}),
                 (10, {'steel': (4.0, 4.0)}),   # 2h adrift of the 12h mark, past tolerance
             ])
             w = c.build_trend(books, NOW)['goods']['steel']['windows']
-            self.assertAlmostEqual(w['6']['pct'], -50.0, places=3)
+            self.assertAlmostEqual(w['4']['pct'], -50.0, places=3)
             self.assertIsNone(w['12'])
             self.assertIsNone(w['168'])
 
@@ -1256,11 +1284,11 @@ class CollectorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             books = self._books(tmp, [
                 (0, {'iron': (1.0, 1.0)}),
-                (6, {'iron': (2.0, None)}),    # bid only
+                (4, {'iron': (2.0, None)}),    # bid only
                 (24, {'iron': (None, 3.0)}),   # ask only
             ])
             w = c.build_trend(books, NOW)['goods']['iron']['windows']
-            self.assertIsNone(w['6'])
+            self.assertIsNone(w['4'])
             self.assertIsNone(w['24'])
 
     def test_commodities_carries_each_good_its_own_trend(self):
