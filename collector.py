@@ -2415,8 +2415,7 @@ def main(argv=None):
             print(f"Daily profit skipped: {exc}", flush=True)
         try:  # after the trader and crafter files, which say whose wealth to keep
             files += wealth.write_wealth(lambda proc, params: client.call(proc, params, attempts=1),
-                                         args.public_dir, args.archive_dir, when,
-                                         trade_daily=trade_daily, craft_daily=craft_daily)
+                                         args.public_dir, args.archive_dir, when)
         except Exception as exc:
             print(f"Wealth skipped: {exc}", flush=True)
         try:  # case openings, dismantles and crafts since the last run

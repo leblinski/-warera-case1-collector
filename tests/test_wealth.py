@@ -37,36 +37,11 @@ class Wealth(unittest.TestCase):
         self.assertEqual(feed['players']['a']['money'], 100.0)
         self.assertEqual(sorted(calls), ['a', 'b', 'c', 'refuses'])          # a appears once though on both lists
         calls.clear()
-        wealth.write_wealth(game(calls), self.pub, self.arch, NOW + timedelta(minutes=5), per_run=10)
-        self.assertEqual(calls, ['refuses'])                                 # a rerun minutes later asks nothing new
+        wealth.write_wealth(game(calls), self.pub, self.arch, NOW + timedelta(hours=1), per_run=10)
+        self.assertEqual(calls, ['refuses'])                                 # fresh ones are not asked again
         calls.clear()
-        wealth.write_wealth(game(calls), self.pub, self.arch, NOW + timedelta(minutes=15), per_run=10)
-        self.assertEqual(sorted(calls), ['a', 'b', 'c', 'refuses'])          # the next run reads them all again
-        calls.clear()
-        wealth.write_wealth(game(calls), self.pub, self.arch, NOW + timedelta(minutes=30), per_run=2)
-        self.assertEqual(len(calls), 2)                                      # never past the ceiling
-
-    def test_the_top_50_of_each_board_from_profit_by_day(self):
-        day = lambda d: (NOW - timedelta(days=d)).date().isoformat()
-        # 60 traders who did well this week; 'old' did best of all, but 20 days ago
-        trade = {'t%02d' % i: {day(1): 1000 - i} for i in range(60)}
-        trade['old'] = {day(20): 10 ** 6}
-        craft = {'crafter': {day(2): 5000}}                      # only on the trading + crafting boards
-        ids = wealth.watch_list(self.pub, NOW, trade, craft)
-        self.assertIn('t00', ids)
-        self.assertIn('t48', ids)
-        self.assertNotIn('t59', ids)                              # 7-day trading top 50 is t00..t49, and the
-        self.assertIn('old', ids)                                 # 30-day boards add 'old'; t49 drops off those
-        self.assertIn('crafter', ids)
-        self.assertEqual(len(ids), len(set(ids)))
-
-    def test_players_who_leave_the_top_are_dropped(self):
-        day = (NOW - timedelta(days=1)).date().isoformat()
-        calls = []
-        wealth.write_wealth(game(calls), self.pub, self.arch, NOW, trade_daily={'x': {day: 5}, 'y': {day: 4}})
-        wealth.write_wealth(game(calls), self.pub, self.arch, NOW + timedelta(minutes=15), trade_daily={'x': {day: 5}})
-        feed = json.loads((self.pub / 'wealth.json').read_text())
-        self.assertEqual(sorted(feed['players']), ['x'])
+        wealth.write_wealth(game(calls), self.pub, self.arch, NOW + timedelta(hours=7), per_run=2)
+        self.assertEqual(len(calls), 2)                                      # stale again, but a few per run
 
 
 if __name__ == '__main__':

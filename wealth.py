@@ -1,13 +1,14 @@
-"""Gold and wealth of the players at the top of the leaderboards.
+"""Gold and wealth of the players worth watching.
 
 The game's player lookup (user.getUserById) carries each player's wealth broken down: gold
 in hand ('money'), companies, goods, equipment, weapons and the total. It is one request per
-player, so only the players a leaderboard puts in its top 50 are kept: the leaderboards that
-show wealth are trading and trading + crafting, over 7 days and over 30. Every one of them is
-read again each run, so a figure is never more than a run old; the page hides any more than
-an hour old, asks the game live for anyone further down, and refreshes every row of a
-leaderboard picture before it is drawn. State in data/archive/wealth.json (committed); the
-page reads public/wealth.json. Nothing here can fail a run.
+player, so this does not try to cover everyone: the top 300 traders and top 200 crafters over
+30 days (from the files this run just published) are kept, and each run refreshes the few
+dozen whose figures are oldest, so nobody on the list is much more than 6 hours out of date.
+The page can ask the game live for any one player on demand.
+
+State in data/archive/wealth.json (committed); the page reads public/wealth.json.
+Nothing here can fail a run.
 """
 from __future__ import annotations
 
@@ -15,51 +16,27 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
-TOP = 50
-PER_RUN = 220             # four boards of 50 overlap heavily; this is a ceiling, not a target
-STALE = timedelta(minutes=10)   # a second run inside ten minutes does not ask again
+PER_RUN = 60
+STALE = timedelta(hours=6)
+TOP_TRADERS, TOP_CRAFTERS = 300, 200
 FIELDS = ("money", "companies", "items", "equipments", "weapons", "total")
 
 
-def _top(totals, n=TOP):
-    return [pid for pid, v in sorted(totals.items(), key=lambda kv: kv[1], reverse=True)[:n] if pid]
-
-
-def boards(now, trade_daily, craft_daily, n=TOP):
-    """Each board's top n, from profit by player and day: trading 7 and 30 days, trading +
-    crafting 7 and 30 days."""
-    out = []
-    for days in (7, 30):
-        first = (now - timedelta(days=days - 1)).date().isoformat()
-        trade, both = {}, {}
-        for src, into in ((trade_daily, (trade, both)), (craft_daily, (both,))):
-            for pid, per_day in (src or {}).items():
-                v = sum(x for day, x in per_day.items() if day >= first)
-                for d in into:
-                    d[pid] = d.get(pid, 0.0) + v
-        out += [_top(trade, n), _top(both, n)]
-    return out
-
-
-def watch_list(public_dir, now=None, trade_daily=None, craft_daily=None):
-    if trade_daily and now is not None:
-        lists = boards(now, trade_daily, craft_daily)
-    else:  # no day-by-day profit to rank on: the published 30-day tables
-        pub, lists = Path(public_dir), []
-        try:
-            lists.append([r["id"] for r in json.loads((pub / "traders.json").read_text(encoding="utf-8"))["top"][:TOP]])
-        except (OSError, ValueError, KeyError):
-            pass
-        try:
-            c = json.loads((pub / "crafters30.json").read_text(encoding="utf-8"))
-            lists.append([r[0] for r in sorted(c["crafters"], key=lambda r: r[10], reverse=True)[:TOP]])
-        except (OSError, ValueError, KeyError, IndexError):
-            pass
+def watch_list(public_dir):
+    pub, ids = Path(public_dir), []
+    try:
+        ids += [r["id"] for r in json.loads((pub / "traders.json").read_text(encoding="utf-8"))["top"][:TOP_TRADERS]]
+    except (OSError, ValueError, KeyError):
+        pass
+    try:
+        c = json.loads((pub / "crafters30.json").read_text(encoding="utf-8"))
+        ids += [r[0] for r in sorted(c["crafters"], key=lambda r: r[10], reverse=True)[:TOP_CRAFTERS]]
+    except (OSError, ValueError, KeyError, IndexError):
+        pass
     seen, out = set(), []
-    for ids in lists:
-        for i in ids:
-            if i and i not in seen:
-                seen.add(i); out.append(i)
+    for i in ids:
+        if i and i not in seen:
+            seen.add(i); out.append(i)
     return out
 
 
@@ -70,7 +47,7 @@ def read_wealth(data):
     return {k: round(float(w[k]), 2) for k in FIELDS if isinstance(w.get(k), (int, float))}
 
 
-def write_wealth(call, public_dir, archive_dir, now, per_run=PER_RUN, trade_daily=None, craft_daily=None):
+def write_wealth(call, public_dir, archive_dir, now, per_run=PER_RUN):
     """`call(procedure, params)` asks the game; a refusal for one player skips that player."""
     state_path = Path(archive_dir) / "wealth.json"
     try:
@@ -78,7 +55,7 @@ def write_wealth(call, public_dir, archive_dir, now, per_run=PER_RUN, trade_dail
     except (OSError, ValueError):
         state = {"players": {}}
     players = state.setdefault("players", {})
-    wanted = watch_list(public_dir, now, trade_daily, craft_daily)
+    wanted = watch_list(public_dir)
     keep = set(wanted)
     for pid in list(players):
         if pid not in keep:
