@@ -30,6 +30,9 @@ class Resting(unittest.TestCase):
             self.assertEqual(body['game_version'], '1.0')
             cell = body['table']['buy']['00']
             self.assertGreater(cell[1], 0.5)                      # thin and empty fills
+            self.assertEqual(body['size_h'], resting.SIZE_H)
+            self.assertEqual(len(cell), 6)                        # ... with the first unit's wait too
+            self.assertEqual(body['goods']['paper']['buy']['cells']['00'][0], cell[0])   # one good: per-good = pooled
             first = body['generated_at']
             resting.write_resting(pub, arch, books, pay, NOW + timedelta(hours=2))
             self.assertEqual(json.loads((pub / 'resting.json').read_text())['generated_at'], first)   # same day: kept
