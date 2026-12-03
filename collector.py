@@ -29,7 +29,6 @@ import daily
 import traders
 import updates
 import valuation
-import wealth
 
 ROOT = Path(__file__).resolve().parent
 GATEWAY = "https://gateway.warerastats.io/trpc"
@@ -146,12 +145,24 @@ SCHEMA_VERSION = 7
 # window is roughly 45 KB: small enough to hand a phone whole.
 BOOK_HISTORY_HOURS = 72
 # What a trader asks of a price first: which way, and by how much, over the spans a
-# position is actually held for. Seven days is the longest because that is the retention
-# the fills keep; the book captures on disk go back much further and would serve more.
-TREND_WINDOWS_HOURS = (6, 12, 24, 48, 168)
+# position is actually held for - from the last half hour (is it moving right now?) to the
+# last month. The windows read the book captures on disk, which go back months, not the
+# fills, so thirty days is as cheap to answer as seven.
+TREND_WINDOWS_HOURS = (0.5, 1, 4, 12, 24, 48, 168, 720)
 # Snapshots land about every fifteen minutes, so three of them is enough slack to survive
-# a missed run without silently comparing against the wrong hour.
+# a missed run without silently comparing against the wrong hour. A short window cannot
+# afford that much: half an hour measured against a snapshot 75 minutes old is not half an
+# hour. Each window may stray by a third of itself, between ten minutes and this ceiling.
 TREND_TOLERANCE_MINUTES = 45
+
+
+def trend_key(hours):
+    """The window's name in the published JSON: '0.5', '1', '720'."""
+    return "%g" % hours
+
+
+def trend_tolerance(hours):
+    return timedelta(minutes=min(TREND_TOLERANCE_MINUTES, max(10, hours * 20)))
 BOOK_HISTORY_RUNGS = 6
 
 # Whether an item's roll prices it. A roll is worth something when the spread between what
@@ -1773,7 +1784,7 @@ def build_book_history(books_dir, now):
             "snapshots": snapshots}
 
 
-def snapshot_mids(books_dir, now, oldest_hours):
+def snapshot_mids(books_dir, now, oldest_hours, days=None):
     """Every captured snapshot's mid per good, newest last, back as far as asked.
 
     The mid rather than the last trade, and deliberately. A traded price moves with what
@@ -1794,6 +1805,9 @@ def snapshot_mids(books_dir, now, oldest_hours):
         except ValueError:
             continue
         if day < cutoff - timedelta(days=1):
+            continue
+        # A day file is two megabytes; a month of them is not read to answer one figure.
+        if days is not None and day.date() not in days:
             continue
         for line in path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
@@ -1828,15 +1842,25 @@ def build_trend(books_dir, now):
     seven day question, and shipping it the whole ladder history so it could would cost
     megabytes to deliver five numbers a good.
     """
-    series = snapshot_mids(books_dir, now, max(TREND_WINDOWS_HOURS))
-    tolerance = timedelta(minutes=TREND_TOLERANCE_MINUTES)
+    # Only the days a window can land on, plus the last couple of hours for the price now.
+    days = set()
+    spans = [(now - timedelta(hours=2), now)]
+    for hours in TREND_WINDOWS_HOURS:
+        target, tol = now - timedelta(hours=hours), trend_tolerance(hours)
+        spans.append((target - tol, target + tol))
+    for start, end in spans:
+        d = start.date()
+        while d <= end.date():
+            days.add(d)
+            d += timedelta(days=1)
+    series = snapshot_mids(books_dir, now, max(TREND_WINDOWS_HOURS), days)
     latest = series[-1] if series else None
     goods = {}
     for code in (latest[1] if latest else {}):
         now_mid = latest[1][code]
         windows = {}
         for hours in TREND_WINDOWS_HOURS:
-            target = now - timedelta(hours=hours)
+            target, tolerance = now - timedelta(hours=hours), trend_tolerance(hours)
             best = None
             for stamped, mids in series:
                 if code not in mids:
@@ -1845,13 +1869,13 @@ def build_trend(books_dir, now):
                 if gap <= tolerance and (best is None or gap < best[0]):
                     best = (gap, stamped, mids[code])
             if best is None or not best[2]:
-                windows[str(hours)] = None
+                windows[trend_key(hours)] = None
                 continue
-            windows[str(hours)] = {"pct": round((now_mid / best[2] - 1) * 100, 3),
+            windows[trend_key(hours)] = {"pct": round((now_mid / best[2] - 1) * 100, 3),
                                    "from": round(best[2], 6), "at": stamp(best[1])}
         goods[code] = {"mid": round(now_mid, 6), "windows": windows}
     return {"schema_version": SCHEMA_VERSION, "generated_at": stamp(now),
-            "measure": "mid", "windows_hours": list(TREND_WINDOWS_HOURS),
+            "measure": "mid", "windows_hours": [trend_key(h) for h in TREND_WINDOWS_HOURS],
             "tolerance_minutes": TREND_TOLERANCE_MINUTES,
             "snapshots_read": len(series), "goods": goods}
 
@@ -2388,11 +2412,6 @@ def main(argv=None):
             files += daily.write_daily(args.public_dir, output, when, trade_daily, craft_daily)
         except Exception as exc:
             print(f"Daily profit skipped: {exc}", flush=True)
-        try:  # after the trader and crafter files, which say whose wealth to keep
-            files += wealth.write_wealth(lambda proc, params: client.call(proc, params, attempts=1),
-                                         args.public_dir, args.archive_dir, when)
-        except Exception as exc:
-            print(f"Wealth skipped: {exc}", flush=True)
         try:  # case openings, dismantles and crafts since the last run
             files += cases.write_cases(lambda proc, params: client.call(proc, params, attempts=1),
                                        args.public_dir, args.archive_dir, output, when)
