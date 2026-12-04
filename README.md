@@ -2,7 +2,7 @@
 
 Standalone, read-only collector for the 36 Case I equipment categories. Every 10 minutes it
 commits a write-once daily archive, carries a rolling cache forward in the Actions cache, and
-publishes per-item price files to the Tradera suite's private feed store, which signed-in
+publishes per-item price files to the VaultEra suite's private feed store, which signed-in
 players read through the suite. Nothing is served publicly.
 Supported by [warerastats.io](https://warerastats.io/).
 
