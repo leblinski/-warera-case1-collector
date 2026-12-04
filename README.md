@@ -2,7 +2,8 @@
 
 Standalone, read-only collector for the 36 Case I equipment categories. Every 10 minutes it
 commits a write-once daily archive, carries a rolling cache forward in the Actions cache, and
-publishes per-item price files to GitHub Pages for browser clients to read directly.
+publishes per-item price files to the Tradera suite's private feed store, which signed-in
+players read through the suite. Nothing is served publicly.
 Supported by [warerastats.io](https://warerastats.io/).
 
 ## Setup
@@ -14,9 +15,15 @@ Supported by [warerastats.io](https://warerastats.io/).
 
    Optionally add a `DISCORD_WEBHOOK` secret to have each run say how it went in a channel.
    A webhook URL is a bearer credential - anyone holding it can post - so it belongs in the
-   repository's secrets and nowhere else, least of all in a page served from Pages. Set the
+   repository's secrets and nowhere else, least of all in a published file. Set the
    repository variable `DISCORD_ONLY_WHEN_WRONG` to `true` to hear only about runs that
    failed or finished degraded.
+
+   To publish the feed, add `CLOUDFLARE_API_TOKEN` (a Cloudflare API token with
+   Workers Scripts: Edit) and `CLOUDFLARE_ACCOUNT_ID` as secrets too. Each run deploys
+   `public/` to the Worker in `feed/`, which has no public address: the suite reaches it
+   over a service binding after a sign-in. Without the two secrets the run still collects
+   and commits, and the feed is simply not updated.
 2. Push the project to `main`. Changes to the collector, config, tests, or workflow
    automatically start collection. You can also select **Run workflow** under
    [Actions](https://github.com/leblinski/-warera-case1-collector/actions).
@@ -38,14 +45,14 @@ depend on that dispatcher at all.
 `41 * * * *` remains as an hourly fallback, worth about what it costs: at roughly one
 delivery every few hours it will not hold the cadence on its own, but it keeps collection
 alive rather than stopped if the external scheduler fails or its token expires. The workflow otherwise uses a manual trigger, one serialized
-collection job, Python 3.12, and no third-party Python dependencies. Four dispatches an
-hour plus the fallback stays well inside the roughly 10/hour Pages soft limit. GitHub scheduled runs can still be delayed by tens of minutes or
+collection job, Python 3.12, and no third-party Python dependencies. GitHub scheduled runs can still be delayed by tens of minutes or
 skipped entirely; this is a requested cadence, not a guaranteed delivery time, and the
 collector is built to tolerate that - a late run simply collects a longer span, and the
 six-hourly full rescan recovers anything an overlap missed. GitHub may disable
 public-repository schedules after 60 days without repository activity. Actions minutes
-are free and unmetered on public repositories, so the cadence is bounded by the Pages
-deployment limit and by courtesy to the upstream Gateway, not by a minutes quota.
+are free and unmetered on public repositories, so the cadence is bounded by courtesy to
+the upstream Gateway, not by a minutes quota. (That is also why this repository stays public:
+as a private one it would need about ten times the free minutes.)
 
 ### Driving collection from an external scheduler
 
@@ -215,7 +222,8 @@ handled explicitly.
 
 ## Published files
 
-Consumers read these from GitHub Pages; only the archive and the book history are committed.
+Consumers read these through the suite (`/data/...`, signed in); only the archive and the book
+history are committed.
 
 | Path | Size | Contents |
 | --- | --- | --- |
