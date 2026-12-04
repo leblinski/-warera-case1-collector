@@ -69,8 +69,17 @@ def _personal(tag):
     return tag is None or tag == "?"
 
 
-def load_fills(archive_dir, payload, now, days=WINDOW_DAYS):
-    """[(t, good, price, qty, seller, buyer)] personal sides only (None where not personal)."""
+def _side(pid, tag, treasury):
+    """Whose trade a side counts as: the player's own, or with treasury=True the country it was
+    labelled for ('c:<country>'); None when it is not that kind."""
+    if treasury:
+        return tag if isinstance(tag, str) and tag.startswith("c:") else None
+    return pid if _personal(tag) else None
+
+
+def load_fills(archive_dir, payload, now, days=WINDOW_DAYS, treasury=False):
+    """[(t, good, price, qty, seller, buyer)] personal sides only (None where not personal), or
+    with treasury=True the sides labelled for a country, as 'c:<country>'."""
     out = []
     first = (now.date() - timedelta(days=days)).isoformat()
     last_archived = None
@@ -90,12 +99,11 @@ def load_fills(archive_dir, payload, now, days=WINDOW_DAYS):
                 continue
             s = users[r[cols["seller"]]] if 0 <= r[cols["seller"]] < len(users) else None
             b = users[r[cols["buyer"]]] if 0 <= r[cols["buyer"]] < len(users) else None
-            if sf is not None and len(r) > sf and not _personal(r[sf]):
-                s = None
-            if bf is not None and len(r) > bf and not _personal(r[bf]):
-                b = None
+            s = _side(s, r[sf] if sf is not None and len(r) > sf else None, treasury)
+            b = _side(b, r[bf] if bf is not None and len(r) > bf else None, treasury)
             t, good = midnight + r[cols["second_of_day"]], items[r[cols["item"]]]
-            s, b = _drop_excluded(t, good, s, b)
+            if not treasury:
+                s, b = _drop_excluded(t, good, s, b)
             out.append((t, good, float(r[cols["unit_price"]]), float(r[cols["quantity"]]), s, b))
     # Whatever the archive does not hold yet comes from the rolling cache: today, mostly.
     after = (datetime.fromisoformat(last_archived + "T00:00:00+00:00") + timedelta(days=1)).timestamp() if last_archived else 0
@@ -104,16 +112,18 @@ def load_fills(archive_dir, payload, now, days=WINDOW_DAYS):
             ts = datetime.fromisoformat(t["sold_at"].replace("Z", "+00:00")).timestamp()
             if ts < after:
                 continue
-            s = t.get("seller_id") if _personal(t.get("seller_for", "?")) else None
-            b = t.get("buyer_id") if _personal(t.get("buyer_for", "?")) else None
-            s, b = _drop_excluded(int(ts), code, s, b)
+            s = _side(t.get("seller_id"), t.get("seller_for", "?"), treasury)
+            b = _side(t.get("buyer_id"), t.get("buyer_for", "?"), treasury)
+            if not treasury:
+                s, b = _drop_excluded(int(ts), code, s, b)
             out.append((int(ts), code, float(t["unit_price"]), float(t["quantity"]), s, b))
     out.sort(key=lambda f: f[0])
     return out
 
 
-def score(fills, daily=None):
-    """Per (player, good) and per player: profit, wins, sales, trades, holdings."""
+def score(fills, daily=None, sales=None):
+    """Per (player, good) and per player: profit, wins, sales, trades, holdings. `sales`, when
+    given, collects every judged sale as (player, unix time, profit)."""
     rec = defaultdict(lambda: {"lots": [], "profit": 0.0, "wins": 0, "sales": 0, "trades": 0, "bq": 0.0, "bg": 0.0,
                                "sq": 0.0, "sg": 0.0, "unmatched_g": 0.0, "fills": []})
     for t, good, p, q, s, b in fills:
@@ -138,6 +148,8 @@ def score(fills, daily=None):
                 if daily is not None:   # realised profit by the UTC day of the sale
                     d = daily.setdefault(s, {}); day = datetime.fromtimestamp(t, timezone.utc).date().isoformat()
                     d[day] = d.get(day, 0.0) + gain
+                if sales is not None:
+                    sales.append((s, t, gain))
     per_good, overall = defaultdict(dict), defaultdict(lambda: {"profit": 0.0, "wins": 0, "sales": 0, "trades": 0,
                                                                   "goods": 0, "volume": 0.0, "sg": 0.0, "unmatched_g": 0.0})
     for (pid, good), r in rec.items():
@@ -156,9 +168,9 @@ def _row(pid, r, extra=None):
     return out | (extra or {})
 
 
-def build(archive_dir, payload, now, daily=None):
+def build(archive_dir, payload, now, daily=None, sales=None):
     fills = load_fills(archive_dir, payload, now)
-    per_good, overall = score(fills, daily)
+    per_good, overall = score(fills, daily, sales)
     ranked = sorted(overall.items(), key=lambda kv: kv[1]["profit"], reverse=True)
     rank = {pid: i + 1 for i, (pid, o) in enumerate(ranked)}
     top_ids = {pid for pid, _ in ranked[:TOP_OVERALL]}
@@ -188,8 +200,8 @@ def build(archive_dir, payload, now, daily=None):
     return overall_feed, goods, everyone
 
 
-def write_traders(public_dir, archive_dir, payload, now, daily=None):
-    overall, goods, everyone = build(archive_dir, payload, now, daily)
+def write_traders(public_dir, archive_dir, payload, now, daily=None, sales=None):
+    overall, goods, everyone = build(archive_dir, payload, now, daily, sales)
     pub = Path(public_dir)
     (pub / "traders_all.json").parent.mkdir(parents=True, exist_ok=True)
     (pub / "traders_all.json").write_text(json.dumps(everyone, separators=(",", ":")), encoding="utf-8")
