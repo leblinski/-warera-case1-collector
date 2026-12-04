@@ -1,0 +1,14 @@
+# The feed's private home: a Worker with no public address of its own. workers_dev and
+# preview_urls are off and it has no routes, so the only way in is the suite's service
+# binding (DATA), which asks for a sign-in first. The collector deploys public/ here on
+# every run; only files that changed are uploaded.
+name = "tradera-data"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+workers_dev = false
+preview_urls = false
+
+[assets]
+directory = "../public"
+binding = "ASSETS"
+run_worker_first = true

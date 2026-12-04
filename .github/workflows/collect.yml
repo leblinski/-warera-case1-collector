@@ -36,8 +36,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 # The lock is taken per job rather than for the whole workflow. One workflow-wide group
 # meant a job that never started still held it, and everything behind it was cancelled
@@ -52,8 +50,10 @@ jobs:
     concurrency:
       group: warera-case1-collector-collect
       cancel-in-progress: false
-    outputs:
-      publishable: ${{ steps.validate.outcome }}
+    env:
+      # Whether the feed can be published: the suite's private store needs a Cloudflare
+      # token (Workers Scripts: Edit) and the account id, both repository secrets.
+      HAS_FEED_STORE: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -133,11 +133,18 @@ jobs:
           done
           echo 'Could not push the archive and book history. The feed was still published.'
           exit 1
-      - name: Package price shards for Pages
-        if: ${{ !cancelled() && steps.validate.outcome == 'success' }}
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: public
+      # The feed is no longer published on GitHub Pages, where anyone could read it. It goes
+      # to a Worker with no public address (feed/), which only the suite reaches, after a
+      # sign-in. Only files that changed since the last run are uploaded. A failed upload
+      # costs a stale feed for one run and nothing else, so it never fails the run.
+      - name: Publish the feed to the suite
+        if: ${{ !cancelled() && steps.validate.outcome == 'success' && env.HAS_FEED_STORE == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4.170.0 deploy --config feed/wrangler.toml
       - name: Retain cache for inspection
         if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
@@ -167,30 +174,3 @@ jobs:
             exit 1
           fi
           python collector.py --validate --require-healthy
-
-  # Publishing is a separate job so that a deployment which never starts cannot hold
-  # collection behind it. A job that names an environment waits for it before its first
-  # step, so while the deploy lived in the collect job a deployment stuck in `waiting`
-  # meant no collection at all - on 2026-11-09 one sat there sixteen hours and took
-  # sixty-four runs with it, each cancelled while queued behind the last. Split, a stuck
-  # deployment costs a stale page and nothing else: the archive keeps filling.
-  publish:
-    needs: collect
-    # !cancelled() rather than success(), because a degraded run should still publish what
-    # it did collect. The health gate deliberately fails the collect job, and that must not
-    # also withhold the feed.
-    if: ${{ !cancelled() && needs.collect.outputs.publishable == 'success' }}
-    runs-on: ubuntu-latest
-    # Only the newest page is worth anything, so a wedged deployment is cancelled by the
-    # run behind it rather than outliving it. This is what keeps one stall from becoming
-    # permanent.
-    concurrency:
-      group: warera-case1-collector-pages
-      cancel-in-progress: true
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - name: Publish price shards
-        id: deploy
-        uses: actions/deploy-pages@v4

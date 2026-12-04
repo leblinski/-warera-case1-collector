@@ -26,6 +26,7 @@ import reach
 import resting
 import crafters
 import daily
+import pnl
 import traders
 import updates
 import valuation
@@ -2399,15 +2400,19 @@ def main(argv=None):
             files += 1
         files += days
         files += write_supply(args.public_dir, args.output.parent, when)
-        trade_daily, craft_daily = {}, {}
+        trade_daily, craft_daily, trade_sales, craft_hours = {}, {}, [], {}
         try:
-            files += crafters.write_crafters(args.public_dir, output, when, args.archive_dir, daily=craft_daily)
+            files += crafters.write_crafters(args.public_dir, output, when, args.archive_dir, daily=craft_daily, hours=craft_hours)
         except Exception as exc:  # extra, like the trader tables
             print(f"Crafter table skipped: {exc}", flush=True)
         try:
-            files += traders.write_traders(args.public_dir, args.archive_dir, output, when, daily=trade_daily)
+            files += traders.write_traders(args.public_dir, args.archive_dir, output, when, daily=trade_daily, sales=trade_sales)
         except Exception as exc:  # the trader tables are extra; the market must still publish
             print(f"Trader tables skipped: {exc}", flush=True)
+        try:  # each player's and treasury's profit over 24 hours and 7 days, for the suite's top bar
+            files += pnl.write_pnl(args.public_dir, args.archive_dir, output, when, trade_sales, craft_hours)
+        except Exception as exc:
+            print(f"Top-bar profit skipped: {exc}", flush=True)
         try:  # profit by day and country, from what the two steps above worked out
             files += daily.write_daily(args.public_dir, output, when, trade_daily, craft_daily)
         except Exception as exc:

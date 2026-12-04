@@ -199,14 +199,16 @@ def score(days, now, since, n_days, seed=(), daily=None):
             "crafters": rows}
 
 
-def from_payload(payload, since):
-    """The collector's own caches since `since`, as day-by-day totals [(day, totals), ...]."""
+def from_payload(payload, since, hourly=False):
+    """The collector's own caches since `since`, as day-by-day totals [(day, totals), ...], or
+    hour by hour ('YYYY-MM-DDTHH') with hourly=True."""
     days = defaultdict(_new)
+    key = (lambda ts: ts.strftime("%Y-%m-%dT%H")) if hourly else (lambda ts: ts.date().isoformat())
     for good in ("steel", "scraps"):
         for t in (payload.get("commodities", {}).get(good, {}).get("trades") or []):
             ts = _ts(t["sold_at"])
             if ts >= since:
-                add_trade(days[ts.date().isoformat()], good, float(t["quantity"]), float(t["unit_price"]), t.get("buyer_id"),
+                add_trade(days[key(ts)], good, float(t["quantity"]), float(t["unit_price"]), t.get("buyer_id"),
                           t.get("seller_id"), t.get("buyer_for", "?"), t.get("seller_for", "?"))
     for code, cat in payload.get("categories", {}).items():
         # Tier and slot from the item code (boots4, sniper): the game names its tiers
@@ -217,7 +219,7 @@ def from_payload(payload, since):
         for t in cat.get("transactions") or []:
             ts = _ts(t["sold_at"])
             if t.get("quantity") and ts >= since:
-                add_gear(days[ts.date().isoformat()], t.get("seller_id"), tier, slot, float(t["money"]) / float(t["quantity"]))
+                add_gear(days[key(ts)], t.get("seller_id"), tier, slot, float(t["money"]) / float(t["quantity"]))
     return sorted(days.items())
 
 
@@ -231,11 +233,12 @@ def _archived(archive_dir, first, before):
     return out
 
 
-def build(payload, now, archive_dir=None):
-    """Last 7 days from the caches, with up to 15 archived days before them as starting stock."""
+def build(payload, now, archive_dir=None, hours=None):
+    """Last 7 days from the caches, hour by hour, with up to 15 archived days before them as
+    starting stock. `hours`, when given, collects each crafter's result by hour."""
     since = now - WINDOW
     seed = _archived(archive_dir, (since - timedelta(days=SEED_DAYS)).date().isoformat(), since.date().isoformat())
-    return score(from_payload(payload, since), now, since, 7, seed)
+    return score(from_payload(payload, since, hourly=True), now, since, 7, seed, hours)
 
 
 def day_totals(archive_dir, day):
@@ -302,9 +305,9 @@ def build_long(archive_dir, payload, now, days=LONG_DAYS, daily=None):
     return score(window, now, since, days, seed, daily)
 
 
-def write_crafters(public_dir, payload, now, archive_dir=None, daily=None):
+def write_crafters(public_dir, payload, now, archive_dir=None, daily=None, hours=None):
     Path(public_dir).mkdir(parents=True, exist_ok=True)
-    (Path(public_dir) / "crafters.json").write_text(json.dumps(build(payload, now, archive_dir), separators=(",", ":")), encoding="utf-8")
+    (Path(public_dir) / "crafters.json").write_text(json.dumps(build(payload, now, archive_dir, hours), separators=(",", ":")), encoding="utf-8")
     if archive_dir is None:
         return 1
     write_crafting_days(archive_dir, now)
