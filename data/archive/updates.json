@@ -318,6 +318,22 @@
    "url": "https://warera.io/en/articles/v0-28-5-beta-xmas-event-cc4e1c",
    "version": "0.28.5"
   },
+  "v0-28-6-prestige-mastery-39d441": {
+   "category": "official",
+   "goods": {
+    "case1": "Cases :",
+    "scraps": "6 tool scraps + 1 steel (Common) up to 1,458 + 32 (Mythic).",
+    "steel": "6 tool scraps + 1 steel (Common) up to 1,458 + 32 (Mythic)."
+   },
+   "kind": "release",
+   "published_at": "2026-12-05T16:12:44.185Z",
+   "seen_at": "2026-12-05T18:02:20.563000+00:00",
+   "slug": "v0-28-6-prestige-mastery-39d441",
+   "summary": "1. \u23f3 Last day of prestige Mastery replaces it tomorrow, December 6, around 16:00 UTC. XP bonus : ends at the switch. Press, then claim your saved milestones while it's on. Now or never. Prestige badge : yours to keep after the switch. 2. \u2b50 Mastery \u26a0\ufe0f From tomorrow, December 6, after 16:00 UTC. Prestige benched you for months: a press sent you back to level 25 with half your skill points, then 104 ",
+   "title": "v0.28.6-beta (Prestige -> Mastery)",
+   "url": "https://warera.io/en/articles/v0-28-6-prestige-mastery-39d441",
+   "version": "0.28.6"
+  },
   "v0-28-nuking-movement-perf-eb4152": {
    "category": "official",
    "goods": {
@@ -333,7 +349,7 @@
    "version": "0.28"
   }
  },
- "checked_at": "2026-12-05T17:02:16.304000+00:00",
+ "checked_at": "2026-12-05T18:02:20.563000+00:00",
  "version": "0.28.6-beta",
  "versions": {
   "0.28.5-beta.1": "2026-12-01T09:46:01.393000+00:00",
