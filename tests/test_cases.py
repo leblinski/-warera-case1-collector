@@ -76,5 +76,64 @@ class Cases(unittest.TestCase):
         self.assertAlmostEqual(rows['bob']['craft_result'], 30.0 - (162 * 0.25 + 8 * 2.0))
 
 
+    def test_dismantles_cost_what_was_paid_for_that_piece_else_market_value(self):
+        """A dismantled piece bought on the market (same item, same rolls) is costed at what was paid
+        (an earlier boiled-down day and today's cache both count); one not bought - here their own
+        craft - at its market value for its rolls."""
+        import gzip
+        import crafters
+        t = lambda m: f'2026-12-02T11:{m:02d}:00.000Z'
+        lo, hi = {'armor': 50}, {'armor': 58}
+        feed = Feed({'dismantleItem': [tx(1, 'dismantleItem', 'helmet5', t(1), pid='vel', scraps=150, skills=lo),
+                                       tx(2, 'dismantleItem', 'helmet5', t(2), pid='vel', scraps=150, skills=lo),
+                                       tx(3, 'dismantleItem', 'helmet5', t(3), pid='vel', scraps=150, skills=hi),
+                                       tx(4, 'dismantleItem', 'tank', t(4), pid='vel', scraps=300, skills={'attack': 300}),
+                                       tx(5, 'dismantleItem', 'odd9', t(5), pid='vel', scraps=10)],
+                     'craftItem': [tx(6, 'craftItem', 'tank', t(0), pid='vel', scraps=486, skills={'attack': 300})]})
+        cases.collect(feed, self.arch, NOW, payload={})
+        # yesterday, boiled down: vel bought a low-roll helmet5 for 30, and a high one to wear
+        (self.arch / 'crafting').mkdir(parents=True)
+        with gzip.open(self.arch / 'crafting' / '2026-12-01.json.gz', 'wt') as h:
+            json.dump({'market': {}, 'players': {}, 'gb': {'vel': {'helmet5': {'armor=50': [1, 30.0], 'armor=60': [1, 200.0]}}}}, h)
+        # today, in the cache: another low-roll helmet5 for 40, and someone else's buy
+        pay = {'categories': {'helmet5': {'transactions': [
+                   {'sold_at': '2026-12-02T09:00:00Z', 'buyer_id': 'vel', 'seller_id': 'x', 'money': 40.0, 'quantity': 1, 'skills': lo},
+                   {'sold_at': '2026-12-02T09:30:00Z', 'buyer_id': 'zed', 'seller_id': 'x', 'money': 99.0, 'quantity': 1, 'skills': hi}]}},
+               'commodities': {'scraps': {'price': 0.2}, 'steel': {'price': 2.0}}}
+        gear = {'helmet5': {'level': 50.0, 'rolls': {'armor=58': {'price': 60.0}}}, 'tank': {'level': 70.0, 'rolls': {}}}
+        self.assertEqual(crafters.gear_bought(self.arch, pay, '2026-11-26', NOW),
+                         {'vel': {'helmet5': {'armor=50': [2, 70.0], 'armor=60': [1, 200.0]}}, 'zed': {'helmet5': {'armor=58': [1, 99.0]}}})
+        body = cases.build(self.arch, pay, gear, NOW)['windows']['7']
+        v = {r[0]: dict(zip(body['player_columns'], r)) for r in body['players']}['vel']
+        self.assertEqual(v['dismantled'], 5)
+        self.assertEqual(v['dismantle_costed'], 4)          # odd9 has no price: left out
+        self.assertEqual(v['dismantle_bought'], 2)          # the two low-roll helmets: bought, at 35 each
+        self.assertAlmostEqual(v['dismantle_paid'], 70.0)  # not the 200 one they bought to wear
+        self.assertEqual(v['dismantle_own_crafts'], 1)      # the tank was theirs
+        self.assertAlmostEqual(v['dismantle_cost'], 70.0 + 60.0 + 70.0)  # + the armor=58 helmet and the tank at market
+        self.assertAlmostEqual(v['dismantle_scrap_value'], 750 * 0.2)  # odd9's 10 scraps not counted either
+        self.assertAlmostEqual(v['dismantle_result'], 750 * 0.2 - 200.0)
+
+    def test_dismantles_from_before_rolls_were_kept_are_not_costed(self):
+        """An archive day written before per-player rolls: counted as dismantled, not costed."""
+        import gzip
+        store = self.arch / 'cases'; store.mkdir(parents=True)
+        with gzip.open(store / '2026-12-01.json.gz', 'wt') as h:
+            json.dump({'open': {}, 'dis': {'tank': [2, 600.0]}, 'craft': {}, 'craftr': {},
+                       'players': {'old': {'d': {'tank': 2}, 'ds': 600.0}}}, h)
+        body = cases.build(self.arch, {'commodities': {'scraps': {'price': 0.2}}}, {'tank': {'level': 70.0}}, NOW)['windows']['7']
+        v = {r[0]: dict(zip(body['player_columns'], r)) for r in body['players']}['old']
+        self.assertEqual((v['dismantled'], v['dismantle_costed'], v['dismantle_cost'], v['dismantle_result']), (2, 0, 0.0, 0))
+
+    def test_day_totals_keep_gear_buyers_by_rolls(self):
+        import crafters
+        agg = crafters._new()
+        crafters.add_gear_buy(agg, 'ann', 'boots5', {'dodge': 30}, 12.0)
+        crafters.add_gear_buy(agg, 'ann', 'boots5', {'dodge': 30}, 14.0)
+        crafters.add_gear_buy(agg, 'ann', 'boots5', {'dodge': 31}, 20.0)
+        crafters.add_gear_buy(agg, 'ann', 'scraps', None, 1.0)         # not gear
+        crafters.add_gear_buy(agg, None, 'boots5', {'dodge': 30}, 1.0)
+        self.assertEqual(agg['gb'], {'ann': {'boots5': {'dodge=30': [2, 26.0], 'dodge=31': [1, 20.0]}}})
+
 if __name__ == '__main__':
     unittest.main()
