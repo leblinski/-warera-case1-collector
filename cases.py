@@ -13,7 +13,8 @@ folds it into day totals (data/archive/cases/<day>.json.gz, committed):
   craftr  {code: {roll: n}}                      the rolls crafted pieces came out with
   ocost   {case: [n, gold]}                      openings priced at the case's market price then
   players {id: {"o": {case: n}, "ov": {case: [n, gold]}, "oc": {code: n}, "d": {code: n},
-                "ds": scraps, "c": {code: n}, "cs": scraps}}
+                "ds": scraps, "c": {code: n}, "cs": scraps,
+                "dr": {code: {roll: [n, scraps]}}, "cr": {code: {roll: n}}}}   dismantled / crafted, by rolls
 
 A case is costed at what it was trading for when it was opened (the last market fill at or
 before that moment, from the collector's own fills), whether the player bought it or it
@@ -22,6 +23,12 @@ bought, and got for ones they sold, comes from their own market trades.
 
 Toolboxes are left out. Coverage starts when this began; if a run cannot read all the way
 back to the last one (time or page cap), the gap is recorded rather than guessed.
+
+A dismantle is costed at what the player paid for that very piece - the same item with the same
+rolls, bought on the market in the window (from the gear sales the collector keeps) - or, for a
+piece they did not buy there (their own craft, a drop, older stock), at its market value today for
+its rolls; and set against the scraps it gave at today's scrap price. Only pieces logged with their
+rolls (from 6 Dec 2026) and with a price are costed: dismantle_costed says how many of them.
 
 public/cases.json, rewritten every run, values it all at today's prices: a piece at the
 collector's own price for its rolls (gear.json's), a case at its market price, scraps and
@@ -120,6 +127,11 @@ def fold(day, stream, raw, price=None):
         p = _player(day, pid)
         p.setdefault(pk, {})[code] = p.get(pk, {}).get(code, 0) + 1
         p[sk] = p.get(sk, 0.0) + scraps
+        r, k = p.setdefault(pk + "r", {}).setdefault(code, {}), roll_key(item.get("skills"))   # which piece it was
+        if key == "dis":
+            a = r.setdefault(k, [0, 0.0]); a[0] += 1; a[1] += scraps
+        else:
+            r[k] = r.get(k, 0) + 1
 
 
 def read_stream(call, params, last, deadline, max_pages=MAX_PAGES):
@@ -247,6 +259,14 @@ def _merge_days(store, first, last):
                     q.setdefault(k, {})[code] = q.get(k, {}).get(code, 0) + n
             for k in ("ds", "cs"):
                 q[k] = q.get(k, 0.0) + (p.get(k) or 0.0)
+            for code, rolls in (p.get("dr") or {}).items():
+                t = q.setdefault("dr", {}).setdefault(code, {})
+                for roll, (n, sc) in rolls.items():
+                    a = t.setdefault(roll, [0, 0.0]); a[0] += n; a[1] += sc
+            for code, rolls in (p.get("cr") or {}).items():
+                t = q.setdefault("cr", {}).setdefault(code, {})
+                for roll, n in rolls.items():
+                    t[roll] = t.get(roll, 0) + n
             for case, (n, g) in (p.get("ov") or {}).items():
                 v = q.setdefault("ov", {}).setdefault(case, [0, 0.0]); v[0] += n; v[1] += g
     return tot, covered
@@ -283,9 +303,17 @@ def build(archive_dir, payload, gear, now):
         fills = [f for f in load_fills(archive_dir, payload, now, days=max(WINDOWS)) if f[1] in ("scraps",) + CASES]
     except Exception:
         fills = []
+    try:
+        from crafters import gear_bought
+    except Exception:
+        gear_bought = None
     for w in WINDOWS:
         first = (now - timedelta(days=w - 1)).date().isoformat()
         tot, covered = _merge_days(store, first, now.date().isoformat())
+        try:
+            bought_gear = gear_bought(archive_dir, payload, first, now) if gear_bought else {}
+        except Exception:
+            bought_gear = {}
         mkt = _market(fills, now - timedelta(days=w))
         sold_scr = {k: v[0] for k, v in mkt["scraps"]["sold"].items()}
         bought_scr = {k: v[0] for k, v in mkt["scraps"]["bought"].items()}
@@ -349,11 +377,31 @@ def build(archive_dir, payload, gear, now):
             steel = sum(STEEL(tier_of(c) or 1) * n for c, n in (p.get("c") or {}).items())
             made = sum((craft_value.get(c) or 0) * n for c, n in (p.get("c") or {}).items())
             mat = cs * scr + steel * stl
+            # dismantles: a piece they bought on the market (same item, same rolls) at what they
+            # paid; any other - their own craft, a drop, older stock - at its market value today for
+            # its rolls; against its scraps. Pieces logged before rolls were kept per player, or with
+            # no price, are left out of the sum (and counted, so the page can say so).
+            mine, cr = bought_gear.get(pid) or {}, p.get("cr") or {}
+            dcn, dbn, dpaid, dmkt, dsc, downc = 0, 0, 0.0, 0.0, 0.0, 0
+            for code, rolls in (p.get("dr") or {}).items():
+                for roll, (m, sc) in rolls.items():
+                    mv = value(code, roll)
+                    gn, gg = (mine.get(code) or {}).get(roll, (0, 0.0))
+                    k = min(m, gn)
+                    if mv is None and k < m:
+                        continue
+                    dcn += m; dsc += sc
+                    if k:
+                        dbn += k; dpaid += k * gg / gn
+                    downc += min(m - k, (cr.get(code) or {}).get(roll, 0))
+                    dmkt += (m - k) * (mv or 0.0)
+            dval = dsc * scr
             players.append([pid, o1, o2, round(got, 2), round(cost, 2), round(got - cost, 2) if (o1 or o2) else 0,
                             dn, round(ds), cn, round(cs), round(steel), round(made, 2), round(mat, 2),
                             round(made - mat, 2) if cn else 0,
                             round(sold_scr.get(pid, 0.0)), round(bought_scr.get(pid, 0.0)),
-                            round(bq), round(bg, 2), round(sq), round(sg, 2)])
+                            round(bq), round(bg, 2), round(sq), round(sg, 2),
+                            dcn, dbn, round(dpaid, 2), downc, round(dpaid + dmkt, 2), round(dval, 2), round(dval - dpaid - dmkt, 2) if dcn else 0])
         players.sort(key=lambda r: (r[1] + r[2], r[6]), reverse=True)
         out["windows"][str(w)] = {
             "days": covered, "payouts": payouts, "dismantled": dis, "crafted": craft,
@@ -363,7 +411,9 @@ def build(archive_dir, payload, gear, now):
             "player_columns": ["id", "case1", "case2", "drops_value", "cases_cost", "cases_result",
                                "dismantled", "scraps_from_dismantles", "crafted", "scraps_into_crafts", "steel_into_crafts",
                                "crafted_value", "craft_materials", "craft_result", "scraps_sold", "scraps_bought",
-                               "cases_bought", "cases_paid", "cases_sold", "cases_sold_for"],
+                               "cases_bought", "cases_paid", "cases_sold", "cases_sold_for",
+                               "dismantle_costed", "dismantle_bought", "dismantle_paid", "dismantle_own_crafts",
+                               "dismantle_cost", "dismantle_scrap_value", "dismantle_result"],
             "players": players}
     return out
 

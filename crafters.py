@@ -90,6 +90,45 @@ def add_gear(agg, seller, tier, slot, price):
     g[0] += 1; g[1] += price
 
 
+def roll_key(skills):
+    """A piece's rolls as one key, as cases.py writes them."""
+    return ",".join(f"{k}={skills[k]}" for k in sorted(skills or {}))
+
+
+def add_gear_buy(agg, buyer, code, skills, price):
+    """A piece of gear bought on the market, by item code (any tier) and rolls: what it cost, should
+    they dismantle that same piece later."""
+    if not buyer or not tier_slot(code)[0]:
+        return
+    g = agg.setdefault("gb", {}).setdefault(buyer, {}).setdefault(code, {}).setdefault(roll_key(skills), [0, 0.0])
+    g[0] += 1; g[1] += price
+
+
+def gear_bought(archive_dir, payload, first, now):
+    """{player: {code: {rolls: [pieces, gold]}}}: gear bought from the day `first` (YYYY-MM-DD) to now. Finished
+    days from the boiled-down archive (data/archive/crafting), the rest from the collector's caches."""
+    out, last = {}, None
+
+    def add(pid, code, roll, n, g):
+        a = out.setdefault(pid, {}).setdefault(code, {}).setdefault(roll, [0, 0.0]); a[0] += n; a[1] += g
+    for day, d in _archived(archive_dir, first, now.date().isoformat()):
+        if "gb" not in d:          # boiled before gear buys were kept: the caches cover it if they can
+            continue
+        last = day
+        for pid, codes in d["gb"].items():
+            for code, rolls in codes.items():
+                for roll, (n, g) in rolls.items():
+                    add(pid, code, roll, n, g)
+    since = datetime.fromisoformat((last or first) + "T00:00:00+00:00") + (timedelta(days=1) if last else timedelta(0))
+    for code, cat in (payload or {}).get("categories", {}).items():
+        if not tier_slot(code)[0]:
+            continue
+        for t in cat.get("transactions") or []:
+            if t.get("buyer_id") and t.get("quantity") and _ts(t["sold_at"]) >= since:
+                add(t["buyer_id"], code, roll_key(t.get("skills")), 1, float(t["money"]) / float(t["quantity"]))
+    return out
+
+
 def merge(into, other):
     for good in ("steel", "scraps"):
         for i in (0, 1):
@@ -261,6 +300,7 @@ def day_totals(archive_dir, day):
         tier, slot = tier_slot(sale.get("item_code", ""))
         if tier and sale.get("quantity"):
             add_gear(agg, sale.get("seller_id"), tier, slot, float(sale["money"]) / float(sale["quantity"]))
+            add_gear_buy(agg, sale.get("buyer_id"), sale["item_code"], sale.get("skills"), float(sale["money"]) / float(sale["quantity"]))
     return agg
 
 
