@@ -41,6 +41,15 @@ class Cases(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_openings_kept_by_the_hour(self):
+        day = cases._new_day()
+        for i, at in enumerate(['2026-12-02T09:10:00.000Z', '2026-12-02T09:55:00.000Z', '2026-12-02T14:00:00.000Z']):
+            cases.fold(day, 'case1', tx(i, 'open', 'boots1', at))
+        cases.fold(day, 'case2', tx(9, 'open', 'knife', '2026-12-02T23:59:00.000Z', case='case2'))
+        p = day['players']['ann']
+        self.assertEqual(p['o'], {'case1': 3, 'case2': 1})
+        self.assertEqual(p['oh'], {'case1': {'09': 2, '14': 1}, 'case2': {'23': 1}})
+
     def test_reads_only_what_is_new_and_values_it(self):
         t = lambda m: f'2026-12-02T11:{m:02d}:00.000Z'
         feed = Feed({'case1': [tx(3, 'open', 'boots1', t(3)), tx(2, 'open', 'knife', t(2), skills={'attack': 9})],

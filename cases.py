@@ -12,7 +12,7 @@ folds it into day totals (data/archive/cases/<day>.json.gz, committed):
   craft   {code: [pieces, scraps]}               crafted (scraps only; steel by the recipe)
   craftr  {code: {roll: n}}                      the rolls crafted pieces came out with
   ocost   {case: [n, gold]}                      openings priced at the case's market price then
-  players {id: {"o": {case: n}, "ov": {case: [n, gold]}, "oc": {code: n}, "d": {code: n},
+  players {id: {"o": {case: n}, "oh": {case: {"HH": n}}, "ov": {case: [n, gold]}, "oc": {code: n}, "d": {code: n},
                 "ds": scraps, "c": {code: n}, "cs": scraps,
                 "dr": {code: {roll: [n, scraps]}}, "cr": {code: {roll: n}}}}   dismantled / crafted, by rolls
 
@@ -175,6 +175,9 @@ def fold(day, stream, raw, price=None):
             if price is not None:
                 v = p.setdefault("ov", {}).setdefault(stream, [0, 0.0]); v[0] += 1; v[1] += price
             p.setdefault("oc", {})[code] = p.get("oc", {}).get(code, 0) + 1
+            hr = str(raw.get("createdAt") or "")[11:13]           # the hour, so trading profit can take
+            if hr.isdigit():                                      # openings off case buys in order
+                h = p.setdefault("oh", {}).setdefault(stream, {}); h[hr] = h.get(hr, 0) + 1
         return
     scraps = float(raw.get("quantity") or 0) if raw.get("itemCode") == "scraps" else 0.0
     key, pk, sk = ("dis", "d", "ds") if stream == "dis" else ("craft", "c", "cs")
