@@ -72,30 +72,49 @@ def slot_of(code):
     return m.group(1) if m and m.group(1) in ODDS else None
 
 
-def steel_used(crafts):
-    """(estimate, low, high, aimed) steel for a player's crafts {code: n}, from the mix of slots.
-    Per tier: slots nobody aims at fill only from random crafts, at their odds, so the random
-    crafts are about the median of count/odds over the six slots (an aimed slot only adds to its
-    own count); the rest were aimed. A tier with under MIN_TELL crafts cannot be read: low counts
-    it all random, high all aimed, the estimate halfway."""
-    by = defaultdict(lambda: defaultdict(int))
-    est = lo = hi = 0.0
-    aimed = 0.0
-    for code, n in crafts.items():
-        t, sl = tier_of(code), slot_of(code)
-        if t and sl:
-            by[t][sl] += n
-        else:                                    # not a gear slot: as a random craft
-            v = STEEL(t or 1) * n; est += v; lo += v; hi += v
-    for t, slots in by.items():
-        n, one = sum(slots.values()), STEEL(t)
-        if n < MIN_TELL:
-            est += n * 1.5 * one; lo += n * one; hi += n * 2 * one
-            continue
-        r = sorted(slots.get(sl, 0) / q for sl, q in ODDS.items())
-        rnd = min(n, (r[2] + r[3]) / 2)
-        v = rnd * one + (n - rnd) * 2 * one
-        est += v; lo += v; hi += v; aimed += n - rnd
+def _read_tier(slots, one):
+    """(estimate, low, high, aimed) steel for one tier's crafts {slot: n}, one = random steel each."""
+    n = sum(slots.values())
+    if n < MIN_TELL:
+        return n * 1.5 * one, n * one, n * 2 * one, 0.0
+    r = sorted(slots.get(sl, 0) / q for sl, q in ODDS.items())
+    rnd = min(n, (r[2] + r[3]) / 2)
+    v = rnd * one + (n - rnd) * 2 * one
+    return v, v, v, n - rnd
+
+
+def steel_used(days):
+    """(estimate, low, high, aimed) steel for a player's crafts, given as one {code: n} or a list of
+    them, one per day. Per tier, the slots nobody aims at fill only from random crafts, at their
+    odds, so the random crafts are about the median of count/odds over the six slots (an aimed slot
+    only adds to its own count); the rest were aimed, at twice the steel. Each day is read on its
+    own - an aimed run is usually a burst, and a week pooled blurs it into the random crafts around
+    it - and days with under MIN_TELL crafts of a tier are read together. Still under MIN_TELL: a
+    range, all random to all aimed, the estimate halfway."""
+    if isinstance(days, dict):
+        days = [days]
+    est = lo = hi = aimed = 0.0
+    per = defaultdict(list)                       # tier -> [{slot: n} per day]
+    for crafts in days:
+        by = defaultdict(lambda: defaultdict(int))
+        for code, n in (crafts or {}).items():
+            t, sl = tier_of(code), slot_of(code)
+            if t and sl:
+                by[t][sl] += n
+            else:                                 # not a gear slot: as a random craft
+                v = STEEL(t or 1) * n; est += v; lo += v; hi += v
+        for t, slots in by.items():
+            per[t].append(slots)
+    for t, groups in per.items():
+        small = defaultdict(int)
+        for slots in groups:
+            if sum(slots.values()) >= MIN_TELL:
+                e, l, h, a = _read_tier(slots, STEEL(t)); est += e; lo += l; hi += h; aimed += a
+            else:
+                for sl, n in slots.items():
+                    small[sl] += n
+        if small:
+            e, l, h, a = _read_tier(small, STEEL(t)); est += e; lo += l; hi += h; aimed += a
     return round(est), round(lo), round(hi), round(aimed)
 
 
@@ -295,6 +314,8 @@ def _merge_days(store, first, last):
                 t[k] = t.get(k, 0) + n
         for pid, p in d["players"].items():
             q = tot["players"].setdefault(pid, {})
+            if p.get("c"):
+                q.setdefault("cday", []).append(p["c"])      # crafts day by day, to read each day's aim
             for k in ("o", "oc", "d", "c"):
                 for code, n in (p.get(k) or {}).items():
                     q.setdefault(k, {})[code] = q.get(k, {}).get(code, 0) + n
@@ -415,7 +436,7 @@ def build(archive_dir, payload, gear, now):
             sg = sum(mkt[c]["sold"][pid][1] for c in CASES if pid in mkt[c]["sold"])
             dn, ds = sum((p.get("d") or {}).values()), p.get("ds", 0.0)
             cn, cs = sum((p.get("c") or {}).values()), p.get("cs", 0.0)
-            steel, steel_lo, steel_hi, aimed = steel_used(p.get("c") or {})
+            steel, steel_lo, steel_hi, aimed = steel_used(p.get("cday") or [p.get("c") or {}])
             made = sum((craft_value.get(c) or 0) * n for c, n in (p.get("c") or {}).items())
             mat = cs * scr + steel * stl
             # dismantles: a piece they bought on the market (same item, same rolls) at what they
