@@ -61,3 +61,55 @@ class Traders(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def opened(path, players):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt", encoding="utf-8") as h:
+        json.dump({"players": players}, h)
+
+
+class Openings(unittest.TestCase):
+    """Cases a trader opened are not there to sell: they use up the oldest buys first."""
+    def run_case(self, players_by_day):
+        users = ["ex", "mkt"]
+        rows_30 = [[0, 3.8, 3600, 100, 0, 1, 0, "b1", None, None]]                 # 01:00 buys 100 @ 3.8
+        rows_1 = [[0, 4.0, 10 * 3600, 50, 0, 1, 0, "b2", None, None],           # 10:00 buys 50 @ 4.0
+                  [0, 4.1, 11 * 3600, 80, 0, 0, 1, "s1", None, None]]           # 11:00 sells 80 @ 4.1
+        with tempfile.TemporaryDirectory() as tmp:
+            day(Path(tmp, "trades", "2026-11-30.json.gz"), "2026-11-30", rows_30, users, ("case1",))
+            day(Path(tmp, "trades", "2026-12-01.json.gz"), "2026-12-01", rows_1, users, ("case1",))
+            for d, players in players_by_day.items():
+                opened(Path(tmp, "cases", d + ".json.gz"), players)
+            sales = []
+            _, goods, _ = traders.build(tmp, {"commodities": {}}, NOW, sales=sales)
+            return {r["id"]: r for r in goods["case1"]["traders"]}["ex"], sales
+
+    def test_no_openings_matches_the_old_buys(self):
+        ex, sales = self.run_case({})
+        self.assertAlmostEqual(ex["profit"], 80 * 0.3, places=6)
+
+    def test_openings_by_the_hour_use_up_the_oldest_buys(self):
+        # 60 opened at 02:00 on 30 Nov: the sale takes the other 40 @ 3.8, then 40 @ 4.0
+        ex, sales = self.run_case({"2026-11-30": {"ex": {"o": {"case1": 60}, "oh": {"case1": {"02": 60}}}}})
+        self.assertAlmostEqual(ex["profit"], 40 * 0.3 + 40 * 0.1, places=6)
+        self.assertAlmostEqual(sum(g for _, _, g in sales), 16.0, places=6)    # what pnl.json adds up
+
+    def test_an_opening_is_never_before_the_buy_in_its_hour(self):
+        # opened at 10:xx, the hour of the second buy: it may come from that buy (oldest first anyway)
+        ex, _ = self.run_case({"2026-12-01": {"ex": {"o": {"case1": 120}, "oh": {"case1": {"10": 120}}}}})
+        # 100 @ 3.8 and 20 @ 4.0 opened; the sale finds 30 @ 4.0, under half of 80: not judged
+        self.assertEqual(ex["sales"], 0)
+
+    def test_days_without_hours_count_at_the_end_of_the_day(self):
+        # 1 Dec, logged before hours were kept: the opening comes after that day's sale
+        ex, _ = self.run_case({"2026-12-01": {"ex": {"o": {"case1": 60}}}})
+        self.assertAlmostEqual(ex["profit"], 80 * 0.3, places=6)
+        # but a day earlier it is taken off before the sale
+        ex, _ = self.run_case({"2026-11-30": {"ex": {"o": {"case1": 60}}}})
+        self.assertAlmostEqual(ex["profit"], 16.0, places=6)
+
+    def test_drops_opened_change_nothing(self):
+        # opened before anything was bought (drops, or cases from before the window)
+        ex, _ = self.run_case({"2026-11-29": {"ex": {"o": {"case1": 500}, "oh": {"case1": {"23": 500}}}}})
+        self.assertAlmostEqual(ex["profit"], 80 * 0.3, places=6)

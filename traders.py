@@ -121,12 +121,57 @@ def load_fills(archive_dir, payload, now, days=WINDOW_DAYS, treasury=False):
     return out
 
 
-def score(fills, daily=None, sales=None):
+def openings(archive_dir, first_day):
+    """[(unix time, case, player, n)]: Case I and II a player opened, from the cases archive (since
+    1 Dec 2026), at the end of the hour they happened in where kept (from 6 Dec), else at the end of
+    the day - never before the buy that supplied them."""
+    out = []
+    for path in sorted((Path(archive_dir) / "cases").glob("*.json.gz")):
+        day = path.name[:10]
+        if day < first_day:
+            continue
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as h:
+                players = json.load(h).get("players") or {}
+        except (OSError, ValueError):
+            continue
+        midnight = int(datetime.fromisoformat(day + "T00:00:00+00:00").timestamp())
+        for pid, p in players.items():
+            hours = p.get("oh") or {}
+            for case, n in (p.get("o") or {}).items():
+                by_hour = hours.get(case) or {}
+                for hr, m in by_hour.items():
+                    out.append((midnight + int(hr) * 3600 + 3599, case, pid, m))
+                rest = n - sum(by_hour.values())
+                if rest > 0:
+                    out.append((midnight + 86399, case, pid, rest))
+    out.sort(key=lambda o: o[0])
+    return out
+
+
+def score(fills, daily=None, sales=None, opens=None):
     """Per (player, good) and per player: profit, wins, sales, trades, holdings. `sales`, when
-    given, collects every judged sale as (player, unix time, profit)."""
+    given, collects every judged sale as (player, unix time, profit). `opens` (from openings()):
+    a case opened uses up the player's oldest buy of it, as a sale would, but makes no profit -
+    so a later sale is not matched to a case that was opened."""
     rec = defaultdict(lambda: {"lots": [], "profit": 0.0, "wins": 0, "sales": 0, "trades": 0, "bq": 0.0, "bg": 0.0,
-                               "sq": 0.0, "sg": 0.0, "unmatched_g": 0.0, "fills": []})
+                               "sq": 0.0, "sg": 0.0, "unmatched_g": 0.0, "fills": [], "opened": 0.0})
+    ops, oi = opens or [], 0
+
+    def open_until(t):
+        # Openings up to time t use up the oldest buys of that case; openings with nothing bought
+        # left are drops or cases from before the window, and change nothing.
+        nonlocal oi
+        while oi < len(ops) and ops[oi][0] <= t:
+            _, case, pid, n = ops[oi]; oi += 1
+            r = rec.get((pid, case))
+            while r and n > 1e-9 and r["lots"]:
+                lot = r["lots"][0]; k = min(n, lot[0]); lot[0] -= k; n -= k; r["opened"] += k
+                if lot[0] <= 1e-9:
+                    r["lots"].pop(0)
+
     for t, good, p, q, s, b in fills:
+        open_until(t)
         if s and b and s == b:
             continue
         if b:
@@ -150,6 +195,7 @@ def score(fills, daily=None, sales=None):
                     d[day] = d.get(day, 0.0) + gain
                 if sales is not None:
                     sales.append((s, t, gain))
+    open_until(float("inf"))
     per_good, overall = defaultdict(dict), defaultdict(lambda: {"profit": 0.0, "wins": 0, "sales": 0, "trades": 0,
                                                                   "goods": 0, "volume": 0.0, "sg": 0.0, "unmatched_g": 0.0})
     for (pid, good), r in rec.items():
@@ -170,7 +216,8 @@ def _row(pid, r, extra=None):
 
 def build(archive_dir, payload, now, daily=None, sales=None):
     fills = load_fills(archive_dir, payload, now)
-    per_good, overall = score(fills, daily, sales)
+    first = (now.date() - timedelta(days=WINDOW_DAYS)).isoformat()
+    per_good, overall = score(fills, daily, sales, openings(archive_dir, first))
     ranked = sorted(overall.items(), key=lambda kv: kv[1]["profit"], reverse=True)
     rank = {pid: i + 1 for i, (pid, o) in enumerate(ranked)}
     top_ids = {pid for pid, _ in ranked[:TOP_OVERALL]}
