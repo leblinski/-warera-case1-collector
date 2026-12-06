@@ -39,6 +39,7 @@ from __future__ import annotations
 import bisect
 import gzip
 import json
+import re
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -56,6 +57,46 @@ BUDGET_SECONDS = 150
 WINDOWS = (7, 30)
 WEAPON = {"knife": 1, "gun": 2, "rifle": 3, "sniper": 4, "tank": 5, "jet": 6}
 STEEL = lambda t: 2 ** (t - 1)
+
+
+# A random craft of a tier: 30% a weapon, 14% each armour slot. Aiming at one slot costs twice
+# the steel. The game logs neither the steel nor the aim, only the piece made.
+ODDS = {"weapon": 0.30, "helmet": 0.14, "chest": 0.14, "pants": 0.14, "boots": 0.14, "gloves": 0.14}
+MIN_TELL = 5              # fewer crafts of a tier than this: too few to tell aimed from random
+
+
+def slot_of(code):
+    if code in WEAPON:
+        return "weapon"
+    m = re.match(r"^([a-z]+)\d$", code or "")
+    return m.group(1) if m and m.group(1) in ODDS else None
+
+
+def steel_used(crafts):
+    """(estimate, low, high, aimed) steel for a player's crafts {code: n}, from the mix of slots.
+    Per tier: slots nobody aims at fill only from random crafts, at their odds, so the random
+    crafts are about the median of count/odds over the six slots (an aimed slot only adds to its
+    own count); the rest were aimed. A tier with under MIN_TELL crafts cannot be read: low counts
+    it all random, high all aimed, the estimate halfway."""
+    by = defaultdict(lambda: defaultdict(int))
+    est = lo = hi = 0.0
+    aimed = 0.0
+    for code, n in crafts.items():
+        t, sl = tier_of(code), slot_of(code)
+        if t and sl:
+            by[t][sl] += n
+        else:                                    # not a gear slot: as a random craft
+            v = STEEL(t or 1) * n; est += v; lo += v; hi += v
+    for t, slots in by.items():
+        n, one = sum(slots.values()), STEEL(t)
+        if n < MIN_TELL:
+            est += n * 1.5 * one; lo += n * one; hi += n * 2 * one
+            continue
+        r = sorted(slots.get(sl, 0) / q for sl, q in ODDS.items())
+        rnd = min(n, (r[2] + r[3]) / 2)
+        v = rnd * one + (n - rnd) * 2 * one
+        est += v; lo += v; hi += v; aimed += n - rnd
+    return round(est), round(lo), round(hi), round(aimed)
 
 
 def tier_of(code):
@@ -374,7 +415,7 @@ def build(archive_dir, payload, gear, now):
             sg = sum(mkt[c]["sold"][pid][1] for c in CASES if pid in mkt[c]["sold"])
             dn, ds = sum((p.get("d") or {}).values()), p.get("ds", 0.0)
             cn, cs = sum((p.get("c") or {}).values()), p.get("cs", 0.0)
-            steel = sum(STEEL(tier_of(c) or 1) * n for c, n in (p.get("c") or {}).items())
+            steel, steel_lo, steel_hi, aimed = steel_used(p.get("c") or {})
             made = sum((craft_value.get(c) or 0) * n for c, n in (p.get("c") or {}).items())
             mat = cs * scr + steel * stl
             # dismantles: a piece they bought on the market (same item, same rolls) at what they
@@ -401,6 +442,7 @@ def build(archive_dir, payload, gear, now):
                             round(made - mat, 2) if cn else 0,
                             round(sold_scr.get(pid, 0.0)), round(bought_scr.get(pid, 0.0)),
                             round(bq), round(bg, 2), round(sq), round(sg, 2),
+                            steel_lo, steel_hi, aimed,
                             dcn, dbn, round(dpaid, 2), downc, round(dpaid + dmkt, 2), round(dval, 2), round(dval - dpaid - dmkt, 2) if dcn else 0])
         players.sort(key=lambda r: (r[1] + r[2], r[6]), reverse=True)
         out["windows"][str(w)] = {
@@ -412,6 +454,7 @@ def build(archive_dir, payload, gear, now):
                                "dismantled", "scraps_from_dismantles", "crafted", "scraps_into_crafts", "steel_into_crafts",
                                "crafted_value", "craft_materials", "craft_result", "scraps_sold", "scraps_bought",
                                "cases_bought", "cases_paid", "cases_sold", "cases_sold_for",
+                               "steel_low", "steel_high", "crafts_aimed",
                                "dismantle_costed", "dismantle_bought", "dismantle_paid", "dismantle_own_crafts",
                                "dismantle_cost", "dismantle_scrap_value", "dismantle_result"],
             "players": players}
