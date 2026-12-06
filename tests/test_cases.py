@@ -71,9 +71,10 @@ class Cases(unittest.TestCase):
         self.assertAlmostEqual(p['cost_at_opening'], (2.5 + 2.5 + 2.8) / 3, places=4)
         self.assertEqual(rows['ann']['scraps_from_dismantles'], 6)
         self.assertEqual(rows['bob']['crafted'], 1)
-        self.assertEqual(rows['bob']['steel_into_crafts'], 8)          # tier 4: 2^3
-        self.assertAlmostEqual(rows['bob']['craft_materials'], 162 * 0.25 + 8 * 2.0)
-        self.assertAlmostEqual(rows['bob']['craft_result'], 30.0 - (162 * 0.25 + 8 * 2.0))
+        # tier 4: 2^3 steel random, twice that aimed; one craft cannot tell which
+        self.assertEqual((rows['bob']['steel_low'], rows['bob']['steel_high'], rows['bob']['steel_into_crafts']), (8, 16, 12))
+        self.assertAlmostEqual(rows['bob']['craft_materials'], 162 * 0.25 + 12 * 2.0)
+        self.assertAlmostEqual(rows['bob']['craft_result'], 30.0 - (162 * 0.25 + 12 * 2.0))
 
 
     def test_dismantles_cost_what_was_paid_for_that_piece_else_market_value(self):
@@ -124,6 +125,22 @@ class Cases(unittest.TestCase):
         body = cases.build(self.arch, {'commodities': {'scraps': {'price': 0.2}}}, {'tank': {'level': 70.0}}, NOW)['windows']['7']
         v = {r[0]: dict(zip(body['player_columns'], r)) for r in body['players']}['old']
         self.assertEqual((v['dismantled'], v['dismantle_costed'], v['dismantle_cost'], v['dismantle_result']), (2, 0, 0.0, 0))
+
+    def test_steel_from_the_mix_of_slots(self):
+        # a random crafter (Vel's real tier 4 and 5 mix): about all random
+        vel = {'boots4': 46, 'chest4': 46, 'gloves4': 61, 'helmet4': 39, 'pants4': 55, 'sniper': 103,
+               'boots5': 15, 'chest5': 18, 'gloves5': 23, 'helmet5': 19, 'pants5': 19, 'tank': 35}
+        est, lo, hi, aimed = cases.steel_used(vel)
+        self.assertEqual((lo, hi), (est, est))
+        self.assertLess(abs(est - (350 * 8 + 129 * 16)) / est, 0.05)
+        self.assertLess(aimed, 0.05 * 479)
+        # all aimed at boots: twice the steel
+        self.assertEqual(cases.steel_used({'boots5': 40}), (40 * 32, 40 * 32, 40 * 32, 40))
+        # 100 random (30 tanks, 14 of each armour) plus 30 aimed at boots
+        self.assertEqual(cases.steel_used({'boots5': 44, 'chest5': 14, 'pants5': 14, 'gloves5': 14, 'helmet5': 14, 'tank': 30}),
+                         (100 * 16 + 30 * 32,) * 3 + (30,))
+        # too few to tell: a range
+        self.assertEqual(cases.steel_used({'boots5': 3}), (72, 48, 96, 0))
 
     def test_day_totals_keep_gear_buyers_by_rolls(self):
         import crafters
