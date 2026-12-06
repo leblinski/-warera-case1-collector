@@ -121,11 +121,24 @@ def load_fills(archive_dir, payload, now, days=WINDOW_DAYS, treasury=False):
     return out
 
 
+CASES = ("case1", "case2")
+
+
 def openings(archive_dir, first_day):
     """[(unix time, case, player, n)]: Case I and II a player opened, from the cases archive (since
     1 Dec 2026), at the end of the hour they happened in where kept (from 6 Dec), else at the end of
     the day - never before the buy that supplied them."""
     out = []
+    try:                    # single players' openings fetched from the game, one-off (backfill.json)
+        back = json.loads((Path(archive_dir) / "cases" / "backfill.json").read_text()).get("players") or {}
+    except (OSError, ValueError):
+        back = {}
+    for pid, b in back.items():
+        for case in CASES:
+            for day, by_hour in (b.get(case) or {}).items():
+                if first_day <= day < b["until"]:
+                    midnight = int(datetime.fromisoformat(day + "T00:00:00+00:00").timestamp())
+                    out.extend((midnight + int(hr) * 3600 + 3599, case, pid, m) for hr, m in by_hour.items())
     for path in sorted((Path(archive_dir) / "cases").glob("*.json.gz")):
         day = path.name[:10]
         if day < first_day:
@@ -139,6 +152,8 @@ def openings(archive_dir, first_day):
         for pid, p in players.items():
             hours = p.get("oh") or {}
             for case, n in (p.get("o") or {}).items():
+                if case in (back.get(pid) or {}) and day < back[pid]["until"]:
+                    continue                                  # the backfill has this day
                 by_hour = hours.get(case) or {}
                 for hr, m in by_hour.items():
                     out.append((midnight + int(hr) * 3600 + 3599, case, pid, m))

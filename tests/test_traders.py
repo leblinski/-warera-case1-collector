@@ -71,7 +71,7 @@ def opened(path, players):
 
 class Openings(unittest.TestCase):
     """Cases a trader opened are not there to sell: they use up the oldest buys first."""
-    def run_case(self, players_by_day):
+    def run_case(self, players_by_day, backfill=None):
         users = ["ex", "mkt"]
         rows_30 = [[0, 3.8, 3600, 100, 0, 1, 0, "b1", None, None]]                 # 01:00 buys 100 @ 3.8
         rows_1 = [[0, 4.0, 10 * 3600, 50, 0, 1, 0, "b2", None, None],           # 10:00 buys 50 @ 4.0
@@ -81,6 +81,9 @@ class Openings(unittest.TestCase):
             day(Path(tmp, "trades", "2026-12-01.json.gz"), "2026-12-01", rows_1, users, ("case1",))
             for d, players in players_by_day.items():
                 opened(Path(tmp, "cases", d + ".json.gz"), players)
+            if backfill:
+                Path(tmp, "cases").mkdir(exist_ok=True)
+                Path(tmp, "cases", "backfill.json").write_text(json.dumps(backfill))
             sales = []
             _, goods, _ = traders.build(tmp, {"commodities": {}}, NOW, sales=sales)
             return {r["id"]: r for r in goods["case1"]["traders"]}["ex"], sales
@@ -113,3 +116,11 @@ class Openings(unittest.TestCase):
         # opened before anything was bought (drops, or cases from before the window)
         ex, _ = self.run_case({"2026-11-29": {"ex": {"o": {"case1": 500}, "oh": {"case1": {"23": 500}}}}})
         self.assertAlmostEqual(ex["profit"], 80 * 0.3, places=6)
+
+    def test_a_backfill_from_the_game_replaces_the_archive_for_that_player(self):
+        # the archive missed his 30 Nov openings; the backfill has them, by the hour
+        ex, _ = self.run_case({"2026-11-30": {"ex": {"o": {"case1": 5}}}})
+        self.assertAlmostEqual(ex["profit"], 80 * 0.3, places=6)          # only 5 taken off: 80 still @ 3.8
+        back = {"players": {"ex": {"until": "2026-12-01", "case1": {"2026-11-30": {"02": 60}}}}}
+        ex, _ = self.run_case({"2026-11-30": {"ex": {"o": {"case1": 5}}}}, back)
+        self.assertAlmostEqual(ex["profit"], 16.0, places=6)               # 60, not 5 + 60
