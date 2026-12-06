@@ -141,6 +141,13 @@ class Cases(unittest.TestCase):
                          (100 * 16 + 30 * 32,) * 3 + (30,))
         # too few to tell: a range
         self.assertEqual(cases.steel_used({'boots5': 3}), (72, 48, 96, 0))
+        # read day by day: a burst of aimed boots between random days (the admin's real 2-5 Dec);
+        # pooled, the week blurs it (11 aimed); per day it is the 12 it was
+        days = [{'boots6': 5, 'chest6': 5, 'gloves6': 2, 'helmet6': 2, 'jet': 3, 'pants6': 4}, {'boots5': 12},
+                {'boots5': 4, 'chest5': 2, 'gloves5': 4, 'helmet5': 3, 'pants5': 7, 'tank': 4}]
+        self.assertEqual(cases.steel_used(days), (21 * 32 + 24 * 16 + 12 * 32,) * 3 + (12,))
+        # days too small to read alone are read together
+        self.assertEqual(cases.steel_used([{'boots5': 3}, {'boots5': 3}]), (6 * 32,) * 3 + (6,))
 
     def test_day_totals_keep_gear_buyers_by_rolls(self):
         import crafters
