@@ -434,15 +434,16 @@ class Ledger:
         return row[0], row[1], (row[2] if len(row) > 2 else "c")
 
     def _out_code(self, pid, code, hk):
-        """A dismantle logged without its rolls (before 6 Dec 2026): the oldest bought or case
-        piece of that item from the last PIECE_DAYS, whatever its rolls (older ones are past
-        showing anyway, and likely gone already)."""
+        """A dismantle logged without its rolls (before 6 Dec 2026): the newest bought or case
+        piece of that item held then, whatever its rolls, as a sale would take. Gear used up in
+        battle is dismantled by the game for the least scrap its rarity gives, so most of these
+        are pieces worn out; from 6 Dec they come with their rolls and take the very piece."""
         best, since = None, _hk(datetime.fromisoformat(hk + ":00:00+00:00") - timedelta(days=PIECE_DAYS))
         for key, rows in self.held.get(pid, {}).items():
             if key.split("|", 1)[0] != code:
                 continue
             for i, row in enumerate(rows):
-                if len(row) > 2 and row[2] != "c" and since <= row[0] <= hk and (best is None or row[0] < best[2]):
+                if len(row) > 2 and row[2] != "c" and since <= row[0] <= hk and (best is None or row[0] > best[2]):
                     best = (key, i, row[0])
         if best:
             rows = self.held[pid][best[0]]
