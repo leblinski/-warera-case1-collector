@@ -341,7 +341,7 @@ def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=Non
 
 
 # ---- The ledger ----------------------------------------------------------------------------
-LEDGER_V = 5                         # 3: by craft time, from the game's craft log; 4: pieces from cases and bought too; 5: newest first
+LEDGER_V = 6                         # 3: by craft time, from the game's craft log; 4: pieces from cases and bought too; 5: newest first; 6: unrolled dismantles newest first too
 LEDGER_LAG = timedelta(hours=2)      # an hour is final this long after it ends
 PIECE_DAYS = 8                       # pieces (and their results) kept this long after crafting
 AIM_DAYS = 30
