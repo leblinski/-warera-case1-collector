@@ -855,7 +855,8 @@ def sell_times(payload, now, days=7):
 def holdings(led, gear, sells, now):
     """The held pieces as {shard: {"players": {pid: rows}, "px": {"code|rolls": [price, by level, sells in]}}},
     a row being [code, rolls, source (c crafted, k case, b bought, l battle loot), pieces, oldest hour, newest hour,
-    cost of them all]. Price: the gear valuation's for those rolls, else the item's level (by level 1);
+    cost of them all, [[hour, cost] of each piece, oldest first]] (each, so a page can leave out pieces its
+    player marked gone and still show newer ones). Price: the gear valuation's for those rolls, else the item's level (by level 1);
     sells in: seconds, the rolls' own median or the item's, null if unknown."""
     out = {c: {"players": {}, "px": {}} for c in HELD_SHARDS}
     keep = _hk(now - timedelta(days=PIECE_DAYS))
@@ -871,10 +872,11 @@ def holdings(led, gear, sells, now):
                 if row[0] < keep:
                     continue
                 src = row[2] if len(row) > 2 else "c"
-                a = by.setdefault(src, [row[0], row[0], 0, 0.0])
+                a = by.setdefault(src, [row[0], row[0], 0, 0.0, []])
                 a[0] = min(a[0], row[0]); a[1] = max(a[1], row[0]); a[2] += 1; a[3] += row[1]
-            for src, (first, last, n, cost) in sorted(by.items()):
-                rows.append([code, roll, src, n, first, last, round(cost, 2)])
+                a[4].append([row[0], round(row[1], 2)])
+            for src, (first, last, n, cost, each) in sorted(by.items()):
+                rows.append([code, roll, src, n, first, last, round(cost, 2), sorted(each)])
             if by and key not in shard["px"]:
                 g = (gear or {}).get(code) or {}
                 r = (g.get("rolls") or {}).get(roll) or {}
@@ -896,7 +898,7 @@ def write_held(public_dir, led, gear, payload, now):
     shards = holdings(led, gear, sell_times(payload, now), now)
     for c, body in shards.items():
         body = {"generated_at": now.isoformat(), "days": PIECE_DAYS,
-                "columns": ["code", "rolls", "source", "pieces", "first_hour", "last_hour", "cost"],
+                "columns": ["code", "rolls", "source", "pieces", "first_hour", "last_hour", "cost", "each"],
                 "px_columns": ["price", "by_level", "sells_in_seconds"], **body}
         tmp = folder / f"{c}.json.tmp"
         tmp.write_text(json.dumps(body, separators=(",", ":")), encoding="utf-8")
