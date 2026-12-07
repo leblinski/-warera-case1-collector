@@ -17,21 +17,28 @@ inflate their steel unused and blend into their average price - it cannot make g
 is boiled down once to per-player totals (data/archive/crafting/<day>.json.gz, ~175 kB), and a
 run sums the last 30 of those plus today.
 
-The 7-day table and the top bar's crafting figures come from a ledger kept between runs
-(data/crafting_ledger.json, handed from run to run in the Actions cache like the rolling cache:
-it changes every run, and a file like that committed every 15 minutes bloats the repository): each finished hour is costed once, with each player's
-purchases carried forward oldest first, and never recalculated, so a figure only moves when
-that player sells gear (or buys material). An hour is final 2 hours after it ends (trades can
-reach the collector a little late); until then it is worked out afresh each run. Material a
-player had not bought is valued at the market price of the hour it sold in, or the last known
-price when that hour had no trades. Whether they aimed at a slot is decided at each sale, from
-their last 30 days of sales up to and including that hour. Before the ledger (until 7 Dec 2026)
-every run re-costed the whole week from a window whose start slid by the hour, and its result
-wobbled from run to run.
+The 7-day table and the top bar's crafting figures go by craft time, from the game's own craft
+log (cases.py reads it: who crafted which piece, with which rolls, at what hour). Tier 4+ gear
+only: lower tiers cost more to make than they sell for and are crafted for other reasons.
+  - Each piece is costed when it is crafted: its steel and scrap by the recipe (aimed or random
+    from that player's last 30 days of crafts), taken from what they had bought, oldest first,
+    at what they paid; what they had not bought at the market price then (the last known one).
+  - A sale of that player's gear is matched to a piece they crafted with the same code and
+    rolls, oldest first: sold for, against what it cost. A dismantle the same way, against the
+    scrap it gave at the market price. Gear they did not craft (bought, from cases) is not
+    crafting and matches nothing.
+  - Pieces they still hold are valued at today's price for their rolls (gear.json), separately
+    ("held"), never in the result.
+  - A window (24 h, 7 days) holds the pieces crafted in it: what those sold or dismantled for,
+    and what is left of them held. A piece crafted before the window counts nowhere, held or
+    sold later. So a day's result grows as its pieces sell, and moves with nothing else.
+The ledger (data/crafting_ledger.json) is handed from run to run in the Actions cache like the
+rolling cache: it changes every run, and a file like that committed every 15 minutes bloats the
+repository. An hour is final 2 hours after it ends; until then it is worked out afresh each run.
+Crafts are logged by hour from 7 Dec 2026; those before it are taken at the start of their day.
 
-What it cannot see: gear they crafted and still hold or have listed, and gear they bought or
-won in cases rather than crafted. The first shows as steel not yet in sold gear; the second
-makes their result look worse than it was.
+The 30-day table (crafters30.json) is still costed from gear sold, as described above it.
+
 """
 from __future__ import annotations
 
@@ -250,7 +257,7 @@ def score(days, now, since, n_days, seed=(), daily=None):
             "crafters": rows}
 
 
-def from_payload(payload, since, hourly=False):
+def from_payload(payload, since, hourly=False, sales=False):
     """The collector's own caches since `since`, as day-by-day totals [(day, totals), ...], or
     hour by hour ('YYYY-MM-DDTHH') with hourly=True."""
     days = defaultdict(_new)
@@ -270,7 +277,10 @@ def from_payload(payload, since, hourly=False):
         for t in cat.get("transactions") or []:
             ts = _ts(t["sold_at"])
             if t.get("quantity") and ts >= since:
-                add_gear(days[key(ts)], t.get("seller_id"), tier, slot, float(t["money"]) / float(t["quantity"]))
+                if sales:                       # each sale with its rolls, for the ledger
+                    _gear_sale(days[key(ts)], t, code)
+                else:
+                    add_gear(days[key(ts)], t.get("seller_id"), tier, slot, float(t["money"]) / float(t["quantity"]))
     return sorted(days.items())
 
 
@@ -284,39 +294,64 @@ def _archived(archive_dir, first, before):
     return out
 
 
-def build(payload, now, archive_dir=None, hours=None, ledger_file=None):
-    """Last 7 days: who crafted, and what they bought and sold, from the caches; what their gear
-    returned from the ledger (see the top). `hours`, when given, collects each crafter's result
-    by hour, for the top bar."""
+def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=None, held=None):
+    """Last 7 days, by craft time: each crafter's tier 4+ pieces crafted in the window, what the
+    ones they sold or dismantled returned against what they cost to make, and what the ones they
+    still hold are worth today (see the top). `hours`, when given, collects each crafter's result
+    by craft hour, and `held`, [24h, 7d] gain on what they still hold, for the top bar."""
     since = now - WINDOW
-    seed = _archived(archive_dir, (since - timedelta(days=SEED_DAYS)).date().isoformat(), since.date().isoformat())
-    body = score(from_payload(payload, since, hourly=True), now, since, 7, seed)
+    first, day1 = _hk(since), _hk(now - timedelta(hours=24))
     led = ledger(archive_dir, payload, now, ledger_file)
-    first = _hk(since)
-    c = {k: i for i, k in enumerate(body["columns"])}
-    for row in body["crafters"]:
-        pid = row[c["id"]]
-        tot = [0.0, 0.0, 0.0, 0.0]
-        for h, v in led.hours.get(pid, {}).items():
-            if h >= first:
-                tot = [a + b for a, b in zip(tot, v)]
-        row[c["revenue"]], row[c["materials"]], row[c["result"]] = round(tot[0]), round(tot[1]), round(tot[0] - tot[1])
-        row[c["own_scrap"]] = 1 if tot[2] > 0 and tot[3] > tot[2] * 0.5 else 0
-        row[c["steel_left"]] = round(sum(q for q, _, _ in led.lots.get(pid, {}).get("steel", [])))
+    tot = _new()
+    for _, agg in from_payload(payload, since, hourly=True):
+        merge(tot, agg)
+    mk = _day_market(tot)
+    rows, now_hk = [], _hk(now)
+    for pid in sorted(set(led.made) | set(led.held)):
+        s7, s1 = led.summary(pid, first, gear), led.summary(pid, day1, gear)
+        if not s7["crafted"]:
+            continue
         if hours is not None:
-            hours[pid] = {h: v[0] - v[1] for h, v in led.hours.get(pid, {}).items() if h >= first}
-    body["crafters"].sort(key=lambda r: r[c["revenue"]], reverse=True)
-    body["rules"]["costing"] = "ledger: each hour costed once, purchases oldest first"
-    return body
+            hours[pid] = {h: v[2] - v[3] + v[5] - v[6] for h, v in led.made.get(pid, {}).items() if h >= first}
+        if held is not None:
+            held[pid] = [s1["held_gain"], s7["held_gain"]]
+        r = tot["players"].get(pid) or [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, {}]
+        tiers, need_scrap = [], 0
+        for tier, slots in sorted(led.gear.get(pid, {}).items(), key=lambda kv: int(kv[0])):
+            n = sum(k for rows_ in slots.values() for h, k in rows_ if h >= first)
+            if n:
+                tiers.append([int(tier), n, led._aimed(pid, int(tier), now_hk)])
+                need_scrap += n * scrap_n(int(tier))
+        rev, mat = s7["revenue"] + s7["dis_value"], s7["cost"] + s7["dis_cost"]
+        rows.append([pid, round(r[0]), round(r[1] / r[0], 4) if r[0] else None, round(r[2]), round(r[3] / r[2], 4) if r[2] else None,
+                     1 if need_scrap and r[2] < need_scrap * 0.5 else 0, s7["sold"], tiers, round(rev), round(mat), round(rev - mat),
+                     round(sum(q for q, _, _ in led.lots.get(pid, {}).get("steel", []))),
+                     s7["crafted"], s7["dis"], s7["held"], round(s7["held_gain"]), s7["unvalued"]])
+    rows.sort(key=lambda row: row[8], reverse=True)
+    return {"generated_at": now.isoformat(), "from": since.isoformat(), "window_days": 7,
+            "market": {"steel": mk["steel"] and round(mk["steel"], 5), "scraps": mk["scraps"] and round(mk["scraps"], 5)},
+            "rules": {"aim_share": AIM_SHARE, "aim_min": AIM_MIN, "min_tier": MIN_TIER,
+                      "costing": "by craft time: each piece costed when crafted (own purchases oldest first, else market), "
+                                 "sales matched to it by item and rolls; unsold valued at today's price for its rolls"},
+            "columns": ["id", "steel_bought", "steel_price", "scrap_bought", "scrap_price", "own_scrap", "pieces", "tiers",
+                        "revenue", "materials", "result", "steel_left", "crafted", "dismantled", "held", "held_gain", "held_unvalued"],
+            "crafters": rows}
 
 
 # ---- The ledger ----------------------------------------------------------------------------
-LEDGER_V = 2                         # 2: the first ledger was emptied by the test step
+LEDGER_V = 3                         # 3: by craft time, from the game's craft log
 LEDGER_LAG = timedelta(hours=2)      # an hour is final this long after it ends
-LEDGER_KEEP = timedelta(days=31)     # hourly results kept
+PIECE_DAYS = 8                       # pieces (and their results) kept this long after crafting
 AIM_DAYS = 30
 MAX_LOTS = 60                        # per player and good; the two oldest merge beyond it
 IDLE_DAYS = 45                       # a player whose newest lot is this old is dropped
+GEAR_SLOTS = {"weapon", "helmet", "chest", "boots", "gloves", "pants"}
+
+
+def craft_piece(code):
+    """(tier, slot) for gear whose crafting is counted (tier 4+), else (None, None)."""
+    t, slot = tier_slot(code or "")
+    return (t, slot) if t and t >= MIN_TIER and slot in GEAR_SLOTS else (None, None)
 
 
 def _hk(ts):
@@ -327,22 +362,35 @@ def _floor_hour(ts):
     return ts.replace(minute=0, second=0, microsecond=0)
 
 
+def _value(gear, code, roll):
+    """Today's price for a piece with these rolls (as cases.gear_value)."""
+    g = (gear or {}).get(code) or {}
+    r = (g.get("rolls") or {}).get(roll) or {}
+    v = r.get("price") if r.get("price") is not None else g.get("level")
+    return float(v) if v is not None else None
+
+
 class Ledger:
-    """Each player's steel and scrap still in stock ([qty, price, hour], oldest first), the last
-    market prices, each crafter's recent gear sales (for the aim rule) and their results by hour:
-    [revenue, materials, scrap needed, scrap not bought]."""
+    """Each player's steel and scrap in stock ([qty, price, hour], oldest first), the last market
+    prices, their recent crafts by tier and slot (the aim rule), crafts and dismantles read from
+    the game's log but not yet costed (pending, by hour), the pieces they crafted and still hold
+    ({"code|rolls": [[craft hour, cost], ...]}) and, by craft hour, what came of them
+    (made: [crafted, sold, sold for, their cost, dismantled, scrap value, their cost])."""
 
     def __init__(self, state=None):
         st = state or {}
-        self.lots = st.get("lots", {})
-        self.price = st.get("price", {"steel": None, "scraps": None})
-        self.gear = st.get("gear", {})
-        self.hours = st.get("hours", {})
         self.watermark = st.get("watermark")
+        self.price = st.get("price", {"steel": None, "scraps": None})
+        self.lots = st.get("lots", {})
+        self.gear = st.get("gear", {})
+        self.pending = st.get("pending", {})
+        self.held = st.get("held", {})
+        self.made = st.get("made", {})
+        self.seen = st.get("seen", {})
 
     def state(self):
-        return {"v": LEDGER_V, "watermark": self.watermark, "price": self.price, "lots": self.lots,
-                "gear": self.gear, "hours": self.hours}
+        return {"v": LEDGER_V, "watermark": self.watermark, "price": self.price, "lots": self.lots, "gear": self.gear,
+                "pending": self.pending, "held": self.held, "made": self.made, "seen": self.seen}
 
     def _take(self, pid, good, qty, fallback):
         spent, q = 0.0, qty
@@ -364,8 +412,22 @@ class Ledger:
         slot, k = counts.most_common(1)[0]
         return slot if k / n >= AIM_SHARE else None
 
-    def step(self, hk, agg, record=True):
-        """One hour: buying first, then the gear sold in it."""
+    def _out(self, pid, code, roll, hk):
+        """The oldest piece they crafted with this code and these rolls, by hk: (craft hour, cost)."""
+        rows = self.held.get(pid, {}).get(f"{code}|{roll}")
+        if not rows or rows[0][0] > hk:
+            return None
+        h, cost = rows.pop(0)
+        if not rows:
+            del self.held[pid][f"{code}|{roll}"]
+        return h, cost
+
+    def _made(self, pid, h):
+        return self.made.setdefault(pid, {}).setdefault(h, [0, 0, 0.0, 0.0, 0, 0.0, 0.0])
+
+    def step(self, hk, agg):
+        """One hour: buying, then the hour's crafts (all of them first, so the aim rule sees the
+        batch), then gear sold, then gear dismantled."""
         for g, p in _day_market(agg).items():
             if p:
                 self.price[g] = p
@@ -382,31 +444,70 @@ class Ledger:
                 self._take(pid, "steel", r[4], None)              # steel they resold is not material
             if r[5]:
                 self._take(pid, "scraps", r[5], None)
-            if not r[6]:
-                continue
-            hist = self.gear.setdefault(pid, {})
-            for tier, slots in r[6].items():
-                for slot, (n, _) in slots.items():
-                    hist.setdefault(str(tier), {}).setdefault(slot, []).append([hk, n])
-            need_steel = need_scrap = rev = 0.0
-            for tier, slots in r[6].items():
-                t, aim = int(tier), self._aimed(pid, int(tier), hk)
-                for slot, (n, money) in slots.items():
-                    need_steel += n * steel_n(t) * (2 if aim == slot else 1)
-                    need_scrap += n * scrap_n(t)
-                    rev += money
-            c_steel, _ = self._take(pid, "steel", need_steel, self.price["steel"])
-            c_scrap, short = self._take(pid, "scraps", need_scrap, self.price["scraps"])
-            if record:
-                v = self.hours.setdefault(pid, {}).setdefault(hk, [0.0, 0.0, 0.0, 0.0])
-                v[0] += rev; v[1] += c_steel + c_scrap; v[2] += need_scrap; v[3] += short
+        todo = self.pending.pop(hk, {})
+        for pid, ev in todo.items():
+            crafts = [e for e in ev if e[0] == "c"]
+            hist = self.gear.setdefault(pid, {}) if crafts else None
+            for _, code, roll, n in crafts:
+                t, slot = craft_piece(code)
+                hist.setdefault(str(t), {}).setdefault(slot, []).append([hk, n])
+            for _, code, roll, n in crafts:
+                t, slot = craft_piece(code)
+                steel = steel_n(t) * (2 if self._aimed(pid, t, hk) == slot else 1)
+                rows = self.held.setdefault(pid, {}).setdefault(f"{code}|{roll}", [])
+                for _ in range(n):
+                    c1, _ = self._take(pid, "steel", steel, self.price["steel"])
+                    c2, _ = self._take(pid, "scraps", scrap_n(t), self.price["scraps"])
+                    rows.append([hk, round(c1 + c2, 4)])
+                self._made(pid, hk)[0] += n
+        for seller, code, roll, price in agg.get("sales", []):
+            got = self._out(seller, code, roll, hk)
+            if got:
+                m = self._made(seller, got[0]); m[1] += 1; m[2] += price; m[3] += got[1]
+        for pid, ev in todo.items():
+            for e in ev:
+                if e[0] != "d":
+                    continue
+                _, code, roll, n, scraps = e
+                for _ in range(n):
+                    got = self._out(pid, code, roll, hk)
+                    if got:
+                        m = self._made(pid, got[0]); m[4] += 1; m[5] += scraps / n * (self.price["scraps"] or 0.0); m[6] += got[1]
+
+    def summary(self, pid, start, gear):
+        s = {"crafted": 0, "sold": 0, "revenue": 0.0, "cost": 0.0, "dis": 0, "dis_value": 0.0, "dis_cost": 0.0,
+             "held": 0, "held_gain": 0.0, "unvalued": 0}
+        for h, v in self.made.get(pid, {}).items():
+            if h >= start:
+                for k, i in (("crafted", 0), ("sold", 1), ("revenue", 2), ("cost", 3), ("dis", 4), ("dis_value", 5), ("dis_cost", 6)):
+                    s[k] += v[i]
+        for key, rows in self.held.get(pid, {}).items():
+            code, roll = key.split("|", 1)
+            val = _value(gear, code, roll)
+            for h, cost in rows:
+                if h >= start:
+                    s["held"] += 1
+                    if val is None:
+                        s["unvalued"] += 1
+                    else:
+                        s["held_gain"] += val - cost
+        return s
 
     def prune(self, now):
-        keep, aim, idle = _hk(now - LEDGER_KEEP), _hk(now - timedelta(days=AIM_DAYS + 1)), _hk(now - timedelta(days=IDLE_DAYS))
-        for pid in list(self.hours):
-            self.hours[pid] = {h: [round(x, 4) for x in v] for h, v in self.hours[pid].items() if h >= keep}
-            if not self.hours[pid]:
-                del self.hours[pid]
+        keep, aim, idle = _hk(now - timedelta(days=PIECE_DAYS)), _hk(now - timedelta(days=AIM_DAYS + 1)), _hk(now - timedelta(days=IDLE_DAYS))
+        for pid in list(self.made):
+            self.made[pid] = {h: [round(x, 4) for x in v] for h, v in self.made[pid].items() if h >= keep}
+            if not self.made[pid]:
+                del self.made[pid]
+        for pid in list(self.held):
+            for key in list(self.held[pid]):
+                rows = [x for x in self.held[pid][key] if x[0] >= keep]
+                if rows:
+                    self.held[pid][key] = rows
+                else:
+                    del self.held[pid][key]
+            if not self.held[pid]:
+                del self.held[pid]
         for pid in list(self.gear):
             for tier in list(self.gear[pid]):
                 for slot in list(self.gear[pid][tier]):
@@ -426,10 +527,62 @@ class Ledger:
             newest = max([x[2] for good in lots for x in lots[good]] or [""])
             if newest < idle:
                 del self.lots[pid]
+        for hk in [h for h in self.pending if h < keep]:
+            del self.pending[hk]
+        old = (now - timedelta(days=3)).date().isoformat()
+        for day in [d for d in self.seen if d < old]:
+            del self.seen[day]
+
+    def read_crafts(self, archive_dir, days, drop_before=None, clamp=None):
+        """New tier 4+ crafts and dismantles from the cases day files (data/archive/cases), each
+        counted once (seen), into pending at the hour they happened: by hour where the file has
+        it (from 7 Dec 2026), else at the start of the day. Before drop_before: left out (older
+        than the window); before clamp (an hour already final): at clamp."""
+        store = Path(archive_dir) / "cases" if archive_dir else None
+        for day in days:
+            path = store / f"{day}.json.gz" if store else None
+            if not path or not path.exists():
+                continue
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                body = json.load(f)
+            seen = self.seen.setdefault(day, {})
+            for pid, p in body.get("players", {}).items():
+                for kind, total, hourly in (("c", p.get("cr") or {}, p.get("ch") or {}), ("d", p.get("dr") or {}, p.get("dh") or {})):
+                    want = {}
+                    for hh, codes in hourly.items():
+                        for code, rolls in codes.items():
+                            for roll, v in rolls.items():
+                                want[(hh, code, roll)] = v
+                    for code, rolls in total.items():
+                        if not craft_piece(code)[0]:
+                            continue
+                        for roll, v in rolls.items():
+                            n, sc = (v, 0.0) if kind == "c" else (v[0], v[1])
+                            for (hh, c2, r2), w in want.items():
+                                if c2 == code and r2 == roll:
+                                    n -= w if kind == "c" else w[0]
+                                    sc -= 0.0 if kind == "c" else w[1]
+                            if n > 0:
+                                want[("r", code, roll)] = n if kind == "c" else [n, sc]
+                    for (hh, code, roll), v in want.items():
+                        key = f"{kind}|{pid}|{hh}|{code}|{roll}"
+                        had = seen.get(key, 0 if kind == "c" else [0, 0.0])
+                        n = (v - had) if kind == "c" else (v[0] - had[0])
+                        if n <= 0:
+                            continue
+                        seen[key] = v
+                        hk = f"{day}T{'00' if hh == 'r' else hh}"
+                        if drop_before and hk < drop_before:
+                            continue
+                        if clamp and hk < clamp:
+                            hk = clamp
+                        ev = ["c", code, roll, n] if kind == "c" else ["d", code, roll, n, round(v[1] - had[1], 4)]
+                        self.pending.setdefault(hk, {}).setdefault(pid, []).append(ev)
 
 
 def archive_hours(archive_dir, day):
-    """One archived day as hourly totals {'YYYY-MM-DDTHH': totals}, like day_totals."""
+    """One archived day as hourly totals {'YYYY-MM-DDTHH': totals}, like day_totals, with each
+    gear sale (seller, code, rolls, price) in "sales"."""
     hours = defaultdict(_new)
     with gzip.open(Path(archive_dir) / "trades" / f"{day}.json.gz", "rt", encoding="utf-8") as h:
         rec = json.load(h)
@@ -447,8 +600,18 @@ def archive_hours(archive_dir, day):
     for sale in json.loads((Path(archive_dir) / f"{day}.json").read_text(encoding="utf-8")).get("sales", []):
         tier, slot = tier_slot(sale.get("item_code", ""))
         if tier and sale.get("quantity") and sale.get("sold_at"):
-            add_gear(hours[_hk(_ts(sale["sold_at"]))], sale.get("seller_id"), tier, slot, float(sale["money"]) / float(sale["quantity"]))
+            _gear_sale(hours[_hk(_ts(sale["sold_at"]))], sale)
     return hours
+
+
+def _gear_sale(agg, t, code=None):
+    code = code or t.get("item_code", "")
+    tier, slot = tier_slot(code)
+    price = float(t["money"]) / float(t["quantity"])
+    add_gear(agg, t.get("seller_id"), tier, slot, price)
+    if craft_piece(code)[0] and t.get("seller_id"):
+        for _ in range(int(t["quantity"])):
+            agg.setdefault("sales", []).append([t["seller_id"], code, roll_key(t.get("skills")), price])
 
 
 def hours_between(archive_dir, payload, since, until):
@@ -461,17 +624,31 @@ def hours_between(archive_dir, payload, since, until):
             out.update(archive_hours(archive_dir, day)); last = d
         d += timedelta(days=1)
     after = datetime.combine(last + timedelta(days=1), datetime.min.time(), since.tzinfo) if last else since
-    for hk, agg in from_payload(payload, max(since, after), hourly=True):
+    for hk, agg in from_payload(payload, max(since, after), hourly=True, sales=True):
         if hk not in out:
             out[hk] = agg
     lo, hi = _hk(since), _hk(until)
-    return sorted((hk, agg) for hk, agg in out.items() if lo <= hk < hi)
+    return {hk: agg for hk, agg in out.items() if lo <= hk < hi}
+
+
+def _run(led, archive_dir, payload, since, until):
+    aggs, h = hours_between(archive_dir, payload, since, until), since
+    while h < until:
+        led.step(_hk(h), aggs.get(_hk(h)) or _new())
+        h += timedelta(hours=1)
+
+
+def _days(a, b):
+    out, d = [], a.date()
+    while d <= b.date():
+        out.append(d.isoformat()); d += timedelta(days=1)
+    return out
 
 
 def ledger(archive_dir, payload, now, path=None):
     """The ledger as of now: final hours from the saved ledger (brought up to date and saved), the
     last two hours worked out on top of it and not saved. Without a saved ledger (the first run,
-    or a new LEDGER_V, or a lost cache), the last 7 days are rebuilt from the archive, the 15 days
+    a new LEDGER_V, or a lost cache), the last 7 days are rebuilt from the archive, the 15 days
     before them as starting stock. Without `path` nothing is kept."""
     path = Path(path) if path else None
     cutoff = _floor_hour(now) - LEDGER_LAG
@@ -479,31 +656,31 @@ def ledger(archive_dir, payload, now, path=None):
     if path and path.exists():
         try:
             st = json.loads(path.read_text(encoding="utf-8"))
-            if st.get("v") == LEDGER_V and st.get("watermark") and (st.get("lots") or st.get("hours")):   # nothing at all: not a real one
+            if st.get("v") == LEDGER_V and st.get("watermark") and (st.get("lots") or st.get("held") or st.get("made")):
                 led = Ledger(st)
         except (OSError, ValueError):
             led = None
     if led is None:
         start = _floor_hour(now - WINDOW)
         led = Ledger()
-        for hk, agg in hours_between(archive_dir, payload, start - timedelta(days=SEED_DAYS), start):
-            led.step(hk, agg, record=False)
+        _run(led, archive_dir, payload, start - timedelta(days=SEED_DAYS), start)
         led.watermark = start.isoformat()
+        led.read_crafts(archive_dir, _days(start, now), drop_before=_hk(start))
+    else:
+        mark = datetime.fromisoformat(led.watermark)
+        led.read_crafts(archive_dir, _days(mark - timedelta(days=1), now), clamp=_hk(mark))
     mark = datetime.fromisoformat(led.watermark)
     if mark < cutoff:
-        for hk, agg in hours_between(archive_dir, payload, mark, cutoff):
-            led.step(hk, agg)
+        _run(led, archive_dir, payload, mark, cutoff)
         led.watermark = cutoff.isoformat()
-        led.prune(now)
-        if path:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(led.state(), separators=(",", ":"), sort_keys=True), encoding="utf-8")
-            tmp.replace(path)
-    # the provisional last hours, on a copy
+    led.prune(now)
+    if path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(led.state(), separators=(",", ":"), sort_keys=True), encoding="utf-8")
+        tmp.replace(path)
     live = Ledger(json.loads(json.dumps(led.state())))
-    for hk, agg in hours_between(archive_dir, payload, datetime.fromisoformat(led.watermark), _floor_hour(now) + timedelta(hours=1)):
-        live.step(hk, agg)
+    _run(live, archive_dir, payload, datetime.fromisoformat(led.watermark), _floor_hour(now) + timedelta(hours=1))
     return live
 
 
@@ -572,9 +749,9 @@ def build_long(archive_dir, payload, now, days=LONG_DAYS, daily=None):
     return score(window, now, since, days, seed, daily)
 
 
-def write_crafters(public_dir, payload, now, archive_dir=None, daily=None, hours=None, ledger_file=None):
+def write_crafters(public_dir, payload, now, archive_dir=None, daily=None, hours=None, ledger_file=None, gear=None, held=None):
     Path(public_dir).mkdir(parents=True, exist_ok=True)
-    (Path(public_dir) / "crafters.json").write_text(json.dumps(build(payload, now, archive_dir, hours, ledger_file), separators=(",", ":")), encoding="utf-8")
+    (Path(public_dir) / "crafters.json").write_text(json.dumps(build(payload, now, archive_dir, hours, ledger_file, gear, held), separators=(",", ":")), encoding="utf-8")
     if archive_dir is None:
         return 1
     write_crafting_days(archive_dir, now)

@@ -15,6 +15,9 @@ folds it into day totals (data/archive/cases/<day>.json.gz, committed):
   players {id: {"o": {case: n}, "oh": {case: {"HH": n}}, "ov": {case: [n, gold]}, "oc": {code: n}, "d": {code: n},
                 "ds": scraps, "c": {code: n}, "cs": scraps,
                 "dr": {code: {roll: [n, scraps]}}, "cr": {code: {roll: n}}}}   dismantled / crafted, by rolls
+               "ch": {"HH": {code: {roll: n}}}, "dh": {"HH": {code: {roll: [n, scraps]}}}
+                                                 tier 4+ gear crafted / dismantled, by hour (from
+                                                 7 Dec 2026), for crafting profit by craft time
 
 A case is costed at what it was trading for when it was opened (the last market fill at or
 before that moment, from the collector's own fills), whether the player bought it or it
@@ -44,6 +47,8 @@ import time
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
+
+from crafters import craft_piece
 
 CASES = ("case1", "case2")
 STREAMS = (("case1", {"transactionType": "openCase", "itemCode": "case1"}),
@@ -195,6 +200,13 @@ def fold(day, stream, raw, price=None):
             a = r.setdefault(k, [0, 0.0]); a[0] += 1; a[1] += scraps
         else:
             r[k] = r.get(k, 0) + 1
+        hr = str(raw.get("createdAt") or "")[11:13]
+        if craft_piece(code)[0] and hr.isdigit():                 # by hour: crafting profit by craft time
+            h = p.setdefault(pk + "h", {}).setdefault(hr, {}).setdefault(code, {})
+            if key == "dis":
+                a = h.setdefault(k, [0, 0.0]); a[0] += 1; a[1] += scraps
+            else:
+                h[k] = h.get(k, 0) + 1
 
 
 def read_stream(call, params, last, deadline, max_pages=MAX_PAGES):
