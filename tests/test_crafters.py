@@ -81,9 +81,9 @@ class CraftTime(unittest.TestCase):
             ann = rows['ann']
             self.assertEqual((ann['crafted'], ann['pieces'], ann['held'], ann['held_gain']), (2, 1, 1, round(250 - COST)))
             self.assertEqual(ann['result'], round(200 - COST))
-            self.assertEqual([round(x) for x in held['ann']], [round(250 - COST)] * 2)
+            self.assertEqual([round(x) for x in held['ann']], [round(250 - COST)] * 2 + [1, 1])
             top = pnl.build(NOW, [], [], hours, held)['players']['ann']
-            self.assertEqual(top, [0, 0, round(200 - COST), round(200 - COST), round(250 - COST), round(250 - COST)])
+            self.assertEqual(top, [0, 0, round(200 - COST), round(200 - COST), round(250 - COST), round(250 - COST), 1, 1])
 
     def test_material_not_bought_is_valued_at_the_last_known_price(self):
         with tempfile.TemporaryDirectory() as d:
