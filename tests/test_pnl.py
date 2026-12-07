@@ -14,17 +14,17 @@ class Pnl(unittest.TestCase):
         traders.score([(T(100), 'iron', 1.0, 10, 'mkt', 'ann'), (T(50), 'iron', 2.0, 5, 'ann', 'mkt'),
                        (T(2), 'iron', 3.0, 5, 'ann', 'mkt'), (T(1), 'iron', 9.0, 5, 'zed', 'mkt')], sales=sales)
         body = pnl.build(NOW, sales, [], {})
-        self.assertEqual(body['players']['ann'], [10, 15, 0, 0])
+        self.assertEqual(body['players']['ann'], [10, 15, 0, 0, 0, 0])
         self.assertNotIn('zed', body['players'])     # a sale with no buy behind it is not profit
 
     def test_old_sales_are_left_out(self):
         body = pnl.build(NOW, [('ann', T(24 * 8), 50.0), ('ann', T(30), 4.0)], [], {})
-        self.assertEqual(body['players']['ann'], [0, 4, 0, 0])
+        self.assertEqual(body['players']['ann'], [0, 4, 0, 0, 0, 0])
 
     def test_crafting_by_hour(self):
         hours = {'bob': {'2026-12-04T11': 7.0, '2026-12-03T13': 3.0, '2026-12-03T12': 100.0, '2026-11-20T10': 999.0}}
         body = pnl.build(NOW, [], [], hours)
-        self.assertEqual(body['players']['bob'], [0, 0, 10, 110])
+        self.assertEqual(body['players']['bob'], [0, 0, 10, 110, 0, 0])
 
     def test_treasury_by_country(self):
         body = pnl.build(NOW, [], [('c:pl', T(3), 12.4), ('c:pl', T(48), -30.0), ('m:x', T(3), 5.0)], {})
