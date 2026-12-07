@@ -2350,8 +2350,9 @@ def main(argv=None):
                         help="Consumer-facing index/summary/price shards; served, not committed")
     parser.add_argument("--books-dir", type=Path, default=ROOT / "data/books",
                         help="Where the daily order-book history is appended.")
-    parser.add_argument("--crafting-ledger", type=Path, default=ROOT / "data/crafting_ledger.json",
-                        help="crafting results already costed, kept between runs (Actions cache, not git)")
+    # No default: a run that does not name it (the tests' own runs) must not write over the real one
+    parser.add_argument("--crafting-ledger", type=Path, default=None,
+                        help="crafting results already costed, kept between runs (collect.yml: data/crafting_ledger.json)")
     parser.add_argument("--archive-dir", type=Path, default=ROOT / "data/archive",
                         help="Write-once daily sale files; the durable history")
     parser.add_argument("--base-url", choices=(GATEWAY, OFFICIAL), default=DEFAULT_BASE_URL)

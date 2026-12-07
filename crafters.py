@@ -311,7 +311,7 @@ def build(payload, now, archive_dir=None, hours=None, ledger_file=None):
 
 
 # ---- The ledger ----------------------------------------------------------------------------
-LEDGER_V = 1
+LEDGER_V = 2                         # 2: the first ledger was emptied by the test step
 LEDGER_LAG = timedelta(hours=2)      # an hour is final this long after it ends
 LEDGER_KEEP = timedelta(days=31)     # hourly results kept
 AIM_DAYS = 30
@@ -479,7 +479,7 @@ def ledger(archive_dir, payload, now, path=None):
     if path and path.exists():
         try:
             st = json.loads(path.read_text(encoding="utf-8"))
-            if st.get("v") == LEDGER_V and st.get("watermark"):
+            if st.get("v") == LEDGER_V and st.get("watermark") and (st.get("lots") or st.get("hours")):   # nothing at all: not a real one
                 led = Ledger(st)
         except (OSError, ValueError):
             led = None

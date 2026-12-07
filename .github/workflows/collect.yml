@@ -89,7 +89,7 @@ jobs:
         continue-on-error: true
         env:
           WARERA_API_KEY: ${{ secrets.WARERA_API_KEY }}
-        run: python collector.py --max-seconds "${{ inputs.max_seconds || '600' }}"
+        run: python collector.py --max-seconds "${{ inputs.max_seconds || '600' }}" --crafting-ledger data/crafting_ledger.json
       - name: Validate generated cache
         id: validate
         if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}
