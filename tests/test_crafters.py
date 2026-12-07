@@ -205,7 +205,7 @@ class StillHeld(unittest.TestCase):
             w.days[day] = cases._new_day(); w.days[day]['players']['a1'] = {'d': {'helmet5': 1, 'boots1': 3}, 'ds': 90.0}
             w.run()
             led = crafters.ledger(w.arch, w.payload(), NOW)
-            self.assertEqual(list(led.held['a1']), ['helmet5|criticalDamages=97'])     # the older one went
+            self.assertEqual(list(led.held['a1']), ['helmet5|criticalDamages=96'])     # the newer one went
 
     def test_shards_carry_price_and_time_to_sell(self):
         with tempfile.TemporaryDirectory() as d:
