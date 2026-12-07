@@ -341,7 +341,7 @@ def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=Non
 
 
 # ---- The ledger ----------------------------------------------------------------------------
-LEDGER_V = 4                         # 3: by craft time, from the game's craft log; 4: pieces from cases and bought too
+LEDGER_V = 5                         # 3: by craft time, from the game's craft log; 4: pieces from cases and bought too; 5: newest first
 LEDGER_LAG = timedelta(hours=2)      # an hour is final this long after it ends
 PIECE_DAYS = 8                       # pieces (and their results) kept this long after crafting
 AIM_DAYS = 30
@@ -418,14 +418,37 @@ class Ledger:
         return slot if k / n >= AIM_SHARE else None
 
     def _out(self, pid, code, roll, hk):
-        """The oldest piece they hold with this code and these rolls, by hk: (hour, cost, source)."""
+        """The newest piece they hold with this code and these rolls, by hk: (hour, cost, source).
+        Newest, because a piece that leaves without a trace (worn out, given away, dismantled
+        before rolls were logged) is an old one: matching sales oldest first would let its ghost
+        take every later sale of the same rolls and keep the real piece "held" instead."""
         rows = self.held.get(pid, {}).get(f"{code}|{roll}")
-        if not rows or rows[0][0] > hk:
+        i = len(rows or ())
+        while i and rows[i - 1][0] > hk:
+            i -= 1
+        if not i:
             return None
-        row = rows.pop(0)
+        row = rows.pop(i - 1)
         if not rows:
             del self.held[pid][f"{code}|{roll}"]
         return row[0], row[1], (row[2] if len(row) > 2 else "c")
+
+    def _out_code(self, pid, code, hk):
+        """A dismantle logged without its rolls (before 6 Dec 2026): the oldest bought or case
+        piece of that item from the last PIECE_DAYS, whatever its rolls (older ones are past
+        showing anyway, and likely gone already)."""
+        best, since = None, _hk(datetime.fromisoformat(hk + ":00:00+00:00") - timedelta(days=PIECE_DAYS))
+        for key, rows in self.held.get(pid, {}).items():
+            if key.split("|", 1)[0] != code:
+                continue
+            for i, row in enumerate(rows):
+                if len(row) > 2 and row[2] != "c" and since <= row[0] <= hk and (best is None or row[0] < best[2]):
+                    best = (key, i, row[0])
+        if best:
+            rows = self.held[pid][best[0]]
+            rows.pop(best[1])
+            if not rows:
+                del self.held[pid][best[0]]
 
     def _in(self, pid, code, roll, hk, cost, src):
         rows = self.held.setdefault(pid, {}).setdefault(f"{code}|{roll}", [])
@@ -488,6 +511,9 @@ class Ledger:
                 self._in(buyer, code, roll, hk, price, "b")
         for pid, ev in todo.items():
             for e in ev:
+                if e[0] == "x":
+                    for _ in range(e[2]):
+                        self._out_code(pid, e[1], hk)
                 if e[0] != "d":
                     continue
                 _, code, roll, n, scraps = e
@@ -556,11 +582,12 @@ class Ledger:
         for day in [d for d in self.seen if d < old]:
             del self.seen[day]
 
-    def read_crafts(self, archive_dir, days, drop_before=None, clamp=None):
+    def read_crafts(self, archive_dir, days, drop_before=None, clamp=None, kinds=("c", "d", "k", "x")):
         """New tier 4+ crafts, dismantles and case drops from the cases day files (data/archive/cases), each
         counted once (seen), into pending at the hour they happened: by hour where the file has
         it (from 7 Dec 2026), else at the start of the day. Before drop_before: left out (older
-        than the window); before clamp (an hour already final): at clamp."""
+        than the window); before clamp (an hour already final): at clamp. Dismantles logged
+        without their rolls (the per-player counts before 6 Dec 2026) come as ["x", code, n]."""
         store = Path(archive_dir) / "cases" if archive_dir else None
         for day in days:
             path = store / f"{day}.json.gz" if store else None
@@ -570,8 +597,26 @@ class Ledger:
                 body = json.load(f)
             seen = self.seen.setdefault(day, {})
             for pid, p in body.get("players", {}).items():
+                if "x" in kinds:
+                    for code, n in (p.get("d") or {}).items():
+                        if not craft_piece(code)[0]:
+                            continue
+                        n -= sum(v[0] for v in ((p.get("dr") or {}).get(code) or {}).values())
+                        key = f"x|{pid}|{code}"
+                        new = n - seen.get(key, 0)
+                        if new <= 0:
+                            continue
+                        seen[key] = n
+                        hk = f"{day}T00"
+                        if drop_before and hk < drop_before:
+                            continue
+                        if clamp and hk < clamp:
+                            hk = clamp
+                        self.pending.setdefault(hk, {}).setdefault(pid, []).append(["x", code, new])
                 for kind, total, hourly in (("c", p.get("cr") or {}, p.get("ch") or {}), ("d", p.get("dr") or {}, p.get("dh") or {}),
                                             ("k", {}, p.get("kh") or {})):
+                    if kind not in kinds:
+                        continue
                     want = {}
                     for hh, codes in hourly.items():
                         for code, rolls in codes.items():
@@ -687,7 +732,9 @@ def ledger(archive_dir, payload, now, path=None):
     if led is None:
         start = _floor_hour(now - WINDOW)
         led = Ledger()
-        _run(led, archive_dir, payload, start - timedelta(days=SEED_DAYS), start)
+        seed = start - timedelta(days=SEED_DAYS)              # dismantles too, so pieces bought then
+        led.read_crafts(archive_dir, _days(seed, start), drop_before=_hk(seed), kinds=("d", "x"))   # and gone go
+        _run(led, archive_dir, payload, seed, start)
         led.watermark = start.isoformat()
         led.read_crafts(archive_dir, _days(start, now), drop_before=_hk(start))
     else:
