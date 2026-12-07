@@ -235,7 +235,9 @@ class StillHeld(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in (pub / 'held').iterdir()), sorted(f'{c}.json' for c in crafters.HELD_SHARDS))
             one = json.loads((pub / 'held' / 'a1.json').read_text())
             self.assertEqual(one['players']['a1'], [['boots5', 'armor=4', 'k', 2, crafters._hk(NOW - timedelta(hours=9)),
-                                                     crafters._hk(NOW - timedelta(hours=3)), 62.0]])
+                                                     crafters._hk(NOW - timedelta(hours=3)), 62.0,
+                                                     [[crafters._hk(NOW - timedelta(hours=9)), 30.0],
+                                                      [crafters._hk(NOW - timedelta(hours=3)), 32.0]]]])
             self.assertEqual(one['px']['boots5|armor=4'], [250.0, 0, 3 * 3600])
             zero = json.loads((pub / 'held' / 'f0.json').read_text())
             self.assertEqual(zero['px']['gloves4|dodge=2'], [40.0, 1, 2 * 3600])   # by level; the item's time, too few of its own
