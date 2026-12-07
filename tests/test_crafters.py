@@ -207,6 +207,17 @@ class StillHeld(unittest.TestCase):
             led = crafters.ledger(w.arch, w.payload(), NOW)
             self.assertEqual(list(led.held['a1']), ['helmet5|criticalDamages=96'])     # the newer one went
 
+    def test_battle_loot_is_held_at_no_cost(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World(d)
+            t = NOW - timedelta(hours=5)
+            body = w.days.setdefault(t.date().isoformat(), cases._new_day())
+            cases.fold(body, 'loot', {'createdAt': at(5), 'buyerId': 'a1', 'transactionType': 'battleLoot',
+                                      'item': {'code': 'tank', 'skills': {'attack': 200}}})
+            w.run()
+            led = crafters.ledger(w.arch, w.payload(), NOW)
+            self.assertEqual(led.held['a1'], {'tank|attack=200': [[crafters._hk(t), 0.0, 'l']]})
+
     def test_shards_carry_price_and_time_to_sell(self):
         with tempfile.TemporaryDirectory() as d:
             w = World(d)

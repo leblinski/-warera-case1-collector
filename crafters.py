@@ -434,7 +434,7 @@ class Ledger:
         return row[0], row[1], (row[2] if len(row) > 2 else "c")
 
     def _out_code(self, pid, code, hk):
-        """A dismantle logged without its rolls (before 6 Dec 2026): the newest bought or case
+        """A dismantle logged without its rolls (before 6 Dec 2026): the newest bought, case or loot
         piece of that item held then, whatever its rolls, as a sale would take. Gear used up in
         battle is dismantled by the game for the least scrap its rarity gives, so most of these
         are pieces worn out; from 6 Dec they come with their rolls and take the very piece."""
@@ -498,10 +498,10 @@ class Ledger:
                     rows.append([hk, round(c1 + c2, 4)])
                 self._made(pid, hk)[0] += n
             for e in ev:
-                if e[0] == "k":                                   # from a case, at the case's price
-                    _, code, roll, n, gold = e
+                if e[0] in ("k", "l"):                            # from a case, at the case's price;
+                    _, code, roll, n, gold = e                    # battle loot, at nothing
                     for _ in range(n):
-                        self._in(pid, code, roll, hk, gold / n, "k")
+                        self._in(pid, code, roll, hk, gold / n, e[0])
         for sale in agg.get("sales", []):
             seller, code, roll, price = sale[:4]
             buyer = sale[4] if len(sale) > 4 else None
@@ -583,7 +583,7 @@ class Ledger:
         for day in [d for d in self.seen if d < old]:
             del self.seen[day]
 
-    def read_crafts(self, archive_dir, days, drop_before=None, clamp=None, kinds=("c", "d", "k", "x")):
+    def read_crafts(self, archive_dir, days, drop_before=None, clamp=None, kinds=("c", "d", "k", "l", "x")):
         """New tier 4+ crafts, dismantles and case drops from the cases day files (data/archive/cases), each
         counted once (seen), into pending at the hour they happened: by hour where the file has
         it (from 7 Dec 2026), else at the start of the day. Before drop_before: left out (older
@@ -615,7 +615,7 @@ class Ledger:
                             hk = clamp
                         self.pending.setdefault(hk, {}).setdefault(pid, []).append(["x", code, new])
                 for kind, total, hourly in (("c", p.get("cr") or {}, p.get("ch") or {}), ("d", p.get("dr") or {}, p.get("dh") or {}),
-                                            ("k", {}, p.get("kh") or {})):
+                                            ("k", {}, p.get("kh") or {}), ("l", {}, p.get("lh") or {})):
                     if kind not in kinds:
                         continue
                     want = {}
@@ -854,7 +854,7 @@ def sell_times(payload, now, days=7):
 
 def holdings(led, gear, sells, now):
     """The held pieces as {shard: {"players": {pid: rows}, "px": {"code|rolls": [price, by level, sells in]}}},
-    a row being [code, rolls, source (c crafted, k case, b bought), pieces, oldest hour, newest hour,
+    a row being [code, rolls, source (c crafted, k case, b bought, l battle loot), pieces, oldest hour, newest hour,
     cost of them all]. Price: the gear valuation's for those rolls, else the item's level (by level 1);
     sells in: seconds, the rolls' own median or the item's, null if unknown."""
     out = {c: {"players": {}, "px": {}} for c in HELD_SHARDS}

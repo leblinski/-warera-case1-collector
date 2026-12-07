@@ -8,6 +8,7 @@ raw rows are not kept: each run reads what is new since the last one, newest fir
 folds it into day totals (data/archive/cases/<day>.json.gz, committed):
 
   open    {case: {code: {roll: n}}}             every piece each case gave, by its rolls
+  loot    {code: {roll: n}}                      every item battles dropped, by its rolls (none for goods)
   dis     {code: [pieces, scraps]}               dismantled
   craft   {code: [pieces, scraps]}               crafted (scraps only; steel by the recipe)
   craftr  {code: {roll: n}}                      the rolls crafted pieces came out with
@@ -18,6 +19,9 @@ folds it into day totals (data/archive/cases/<day>.json.gz, committed):
                "ch": {"HH": {code: {roll: n}}}, "dh": {"HH": {code: {roll: [n, scraps]}}}
                                                  tier 4+ gear crafted / dismantled, by hour (from
                                                  7 Dec 2026), for crafting profit by craft time
+               "lc": {code: n}, "lh": {"HH": {code: {roll: [n, 0]}}}
+                                                 battle loot: every item, and tier 4+ gear by hour and
+                                                 rolls (from 8 Dec 2026)
                "kh": {"HH": {code: {roll: [n, gold]}}}  tier 4+ gear from cases, by hour, at the case's
                                                  price then (from 7 Dec 2026), for what they still hold
 
@@ -56,7 +60,9 @@ CASES = ("case1", "case2")
 STREAMS = (("case1", {"transactionType": "openCase", "itemCode": "case1"}),
            ("case2", {"transactionType": "openCase", "itemCode": "case2"}),
            ("dis", {"transactionType": "dismantleItem"}),
-           ("craft", {"transactionType": "craftItem"}))
+           ("craft", {"transactionType": "craftItem"}),
+           ("loot", {"transactionType": "battleLoot"}))
+PAGES = {"loot": 30}      # per stream, where not MAX_PAGES: battle loot's volume is not known yet
 LIMIT = 100
 MAX_PAGES = 60            # per stream per run; ~6,000 rows, an hour of dismantles
 FIRST_PAGES = 5           # a cold start reads only the last few minutes rather than backfill
@@ -168,6 +174,9 @@ def fold(day, stream, raw, price=None):
     """One transaction into its day's totals."""
     item = raw.get("item") or {}
     code, pid = item.get("code"), raw.get("buyerId") or raw.get("sellerId")
+    if stream == "loot":
+        _fold_loot(day, raw, item.get("code") or raw.get("itemCode"), pid)
+        return
     if not code:
         return
     if stream in CASES:
@@ -212,6 +221,25 @@ def fold(day, stream, raw, price=None):
                 a = h.setdefault(k, [0, 0.0]); a[0] += 1; a[1] += scraps
             else:
                 h[k] = h.get(k, 0) + 1
+
+
+def _fold_loot(day, raw, code, pid):
+    """A battle drop: a piece of gear (with its rolls) or a quantity of a good."""
+    if not code:
+        return
+    item = raw.get("item") or {}
+    k = roll_key(item.get("skills")) if item.get("code") else ""
+    n = 1 if item.get("code") else int(float(raw.get("quantity") or 1))
+    g = day.setdefault("loot", {}).setdefault(code, {})
+    g[k] = g.get(k, 0) + n
+    if not pid:
+        return
+    p = _player(day, pid)
+    p.setdefault("lc", {})[code] = p.get("lc", {}).get(code, 0) + n
+    hr = str(raw.get("createdAt") or "")[11:13]
+    if item.get("code") and craft_piece(code)[0] and hr.isdigit():   # tier 4+: what they still hold
+        a = p.setdefault("lh", {}).setdefault(hr, {}).setdefault(code, {}).setdefault(k, [0, 0.0])
+        a[0] += 1
 
 
 def read_stream(call, params, last, deadline, max_pages=MAX_PAGES):
@@ -279,7 +307,7 @@ def collect(call, archive_dir, now, budget=BUDGET_SECONDS, payload=None):
     for name, params in STREAMS:
         last = state["streams"].get(name)
         try:
-            rows, marker, complete = read_stream(call, params, last, deadline)
+            rows, marker, complete = read_stream(call, params, last, deadline, PAGES.get(name, MAX_PAGES))
         except Exception as exc:  # a stream the game will not serve this run: try next run
             read[name] = f"error: {exc}"[:120]
             continue
@@ -291,12 +319,88 @@ def collect(call, archive_dir, now, budget=BUDGET_SECONDS, payload=None):
             state["gaps"].append([name, last.get("at"), rows[-1]["createdAt"]])
         state["streams"][name] = marker
         read[name] = len(rows)
+    if "backfill" not in state and time.monotonic() < deadline:
+        try:
+            state["backfill"] = backfill_case_rolls(call, store, days, book, now_price, now, deadline)
+        except Exception as exc:
+            state["backfill"] = {"error": str(exc)[:160]}
+        print(f"Case rolls backfill: {state['backfill']}", flush=True)
     for day, body in days.items():
         _save_day(store, day, body)
     state["gaps"] = state["gaps"][-200:]
     state["checked_at"] = now.isoformat()
     state_path.write_text(json.dumps(state, separators=(",", ":"), sort_keys=True), encoding="utf-8")
     return state, read
+
+
+BACKFILL_DAYS = 8         # as far back as the suite's Stash shows
+BACKFILL_MIN = 100        # openings in those days before a player is worth reading back
+BACKFILL_PLAYERS = 10
+BACKFILL_PAGES = 40       # all told, once
+
+
+def _mine(rows, pid):
+    return bool(rows) and all(r.get("transactionType") == "openCase" and pid in (r.get("buyerId"), r.get("sellerId")) for r in rows)
+
+
+def backfill_case_rolls(call, store, days, book, now_price, now, deadline):
+    """Once: the rolls of tier 4+ pieces the heaviest openers got from cases before those were kept
+    per player (players.kh, from the evening of 7 Dec 2026), read back from the game's log one
+    player at a time - if the log can be asked for one player's openings at all. A few dozen
+    requests, then never again."""
+    first = (now - timedelta(days=BACKFILL_DAYS)).date().isoformat()
+    bodies, opened = {}, defaultdict(int)
+    for f in sorted(store.glob("*.json.gz")):
+        day = f.name[:10]
+        if day < first:
+            continue
+        bodies[day] = days.get(day) or days.setdefault(day, _load_day(store, day))
+        for pid, p in bodies[day]["players"].items():
+            opened[pid] += sum((p.get("o") or {}).values())
+    # an hour already has kh from when keeping them began: openings from that hour on are in
+    since = {day: min([int(h) for p in b["players"].values() for h in (p.get("kh") or {})] or [24]) for day, b in bodies.items()}
+    who = [pid for pid, n in sorted(opened.items(), key=lambda kv: -kv[1]) if n >= BACKFILL_MIN][:BACKFILL_PLAYERS]
+    if not who:
+        return {"filter": None, "players": 0}
+    key = None
+    for k in ("userId", "buyerId"):
+        try:
+            got = (call("transaction.getPaginatedTransactions", {"transactionType": "openCase", k: who[0], "limit": 5}) or {}).get("items") or []
+        except Exception:
+            got = []
+        if _mine(got, who[0]):
+            key = k
+            break
+    if not key:
+        return {"filter": None, "players": len(who)}
+    pages, added = 1, 0
+    for pid in who:
+        cursor = None
+        while pages < BACKFILL_PAGES and time.monotonic() < deadline:
+            q = {"transactionType": "openCase", key: pid, "limit": LIMIT}
+            if cursor:
+                q["cursor"] = cursor
+            data = call("transaction.getPaginatedTransactions", q) or {}
+            pages += 1
+            items, cursor = data.get("items") or [], data.get("nextCursor")
+            if not _mine(items, pid):
+                break
+            old = False
+            for raw in items:
+                at, day = raw["createdAt"], raw["createdAt"][:10]
+                if day < first:
+                    old = True
+                    break
+                hr, item = at[11:13], raw.get("item") or {}
+                if day not in bodies or not hr.isdigit() or int(hr) >= since[day] or not craft_piece(item.get("code"))[0]:
+                    continue
+                case = raw.get("itemCode") if raw.get("itemCode") in CASES else "case1"
+                k = _player(bodies[day], pid).setdefault("kh", {}).setdefault(hr, {}).setdefault(item["code"], {}).setdefault(roll_key(item.get("skills")), [0, 0.0])
+                k[0] += 1; k[1] += price_at(book, case, _ts(at), now_price.get(case)) or 0.0
+                added += 1
+            if old or not cursor:
+                break
+    return {"filter": key, "players": len(who), "pages": pages, "pieces": added, "at": now.isoformat()}
 
 
 # ---- valuing and publishing ---------------------------------------------------------------
@@ -328,6 +432,10 @@ def _merge_days(store, first, last):
                 a = tot[key].setdefault(code, [0, 0.0]); a[0] += n; a[1] += s
         for case, (n, g) in (d.get("ocost") or {}).items():
             c = tot.setdefault("ocost", {}).setdefault(case, [0, 0.0]); c[0] += n; c[1] += g
+        for code, rolls in (d.get("loot") or {}).items():
+            t = tot.setdefault("loot", {}).setdefault(code, {})
+            for k, n in rolls.items():
+                t[k] = t.get(k, 0) + n
         for code, rolls in (d.get("craftr") or {}).items():
             t = tot["craftr"].setdefault(code, {})
             for k, n in rolls.items():
@@ -336,7 +444,7 @@ def _merge_days(store, first, last):
             q = tot["players"].setdefault(pid, {})
             if p.get("c"):
                 q.setdefault("cday", []).append(p["c"])      # crafts day by day, to read each day's aim
-            for k in ("o", "oc", "d", "c"):
+            for k in ("o", "oc", "d", "c", "lc"):
                 for code, n in (p.get(k) or {}).items():
                     q.setdefault(k, {})[code] = q.get(k, {}).get(code, 0) + n
             for k in ("ds", "cs"):
@@ -436,6 +544,15 @@ def build(archive_dir, payload, gear, now):
                              "by_tier": dict(by_tier), "items": items,
                              "best": [[c, r, round(v, 3), m] for v, c, r, m in best[:10]]}
         scr, stl = price.get("scraps") or 0.0, price.get("steel") or 0.0
+        loot_value = {}                     # what one of each item battles dropped is worth today
+        for code, rolls in (tot.get("loot") or {}).items():
+            p_ = (com.get(code) or {}).get("price")
+            if p_ is not None and "" in rolls:
+                loot_value[code] = float(p_)
+            else:
+                vs = [(value(code, k), m) for k, m in rolls.items()]
+                m_ = sum(m for v, m in vs if v is not None)
+                loot_value[code] = sum(v * m for v, m in vs if v is not None) / m_ if m_ else None
         craft_value = {}                    # average value of a crafted piece of each code
         for code, rolls in tot["craftr"].items():
             vs = [(value(code, k), m) for k, m in rolls.items()]
@@ -478,16 +595,21 @@ def build(archive_dir, payload, gear, now):
                     downc += min(m - k, (cr.get(code) or {}).get(roll, 0))
                     dmkt += (m - k) * (mv or 0.0)
             dval = dsc * scr
+            lc = p.get("lc") or {}
+            ln, lv = sum(lc.values()), sum(n * (loot_value.get(c) or 0.0) for c, n in lc.items())
             players.append([pid, o1, o2, round(got, 2), round(cost, 2), round(got - cost, 2) if (o1 or o2) else 0,
                             dn, round(ds), cn, round(cs), round(steel), round(made, 2), round(mat, 2),
                             round(made - mat, 2) if cn else 0,
                             round(sold_scr.get(pid, 0.0)), round(bought_scr.get(pid, 0.0)),
                             round(bq), round(bg, 2), round(sq), round(sg, 2),
                             steel_lo, steel_hi, aimed,
-                            dcn, dbn, round(dpaid, 2), downc, round(dpaid + dmkt, 2), round(dval, 2), round(dval - dpaid - dmkt, 2) if dcn else 0])
+                            dcn, dbn, round(dpaid, 2), downc, round(dpaid + dmkt, 2), round(dval, 2), round(dval - dpaid - dmkt, 2) if dcn else 0,
+                            ln, round(lv, 2)])
         players.sort(key=lambda r: (r[1] + r[2], r[6]), reverse=True)
         out["windows"][str(w)] = {
             "days": covered, "payouts": payouts, "dismantled": dis, "crafted": craft,
+            "loot": {code: [sum(r.values()), v and round(v, 4)] for code, r in (tot.get("loot") or {}).items()
+                     for v in [loot_value.get(code)]},
             "scraps": {"from_dismantles": round(sum(s for _, s in tot["dis"].values())),
                        "into_crafts": round(sum(s for _, s in tot["craft"].values())),
                        "sold_on_market": round(sum(sold_scr.values())), "bought_on_market": round(sum(bought_scr.values()))},
@@ -497,7 +619,8 @@ def build(archive_dir, payload, gear, now):
                                "cases_bought", "cases_paid", "cases_sold", "cases_sold_for",
                                "steel_low", "steel_high", "crafts_aimed",
                                "dismantle_costed", "dismantle_bought", "dismantle_paid", "dismantle_own_crafts",
-                               "dismantle_cost", "dismantle_scrap_value", "dismantle_result"],
+                               "dismantle_cost", "dismantle_scrap_value", "dismantle_result",
+                               "loot_items", "loot_value"],
             "players": players}
     return out
 
@@ -511,6 +634,7 @@ def write_cases(call, public_dir, archive_dir, payload, now, gear=None):
             gear = {}
     body = build(archive_dir, payload, gear, now)
     body["read_this_run"] = read
+    print(f"Cases, dismantles, crafts and battle loot read: {read}", flush=True)
     Path(public_dir).mkdir(parents=True, exist_ok=True)
     (Path(public_dir) / "cases.json").write_text(json.dumps(body, separators=(",", ":")), encoding="utf-8")
     return 1
