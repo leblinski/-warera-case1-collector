@@ -8,3 +8,6 @@ __pycache__/
 
 # Served price shards are rebuilt every run, never committed.
 public/
+
+# State between runs, handed on in the Actions cache (see collect.yml), never committed.
+data/crafting_ledger.json

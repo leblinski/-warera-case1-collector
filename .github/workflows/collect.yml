@@ -75,6 +75,15 @@ jobs:
           path: data/warera_case1_market.json
           key: warera-case1-state-${{ github.run_id }}
           restore-keys: warera-case1-state-
+      # Crafting results already costed (crafters.py). Its own key: changing the paths of the
+      # step above would change that cache's version and lose the rolling cache. If this one
+      # is ever lost the collector rebuilds the last 7 days from the archive.
+      - name: Restore the crafting ledger from the last run
+        uses: actions/cache/restore@v4
+        with:
+          path: data/crafting_ledger.json
+          key: crafting-ledger-${{ github.run_id }}
+          restore-keys: crafting-ledger-
       - name: Collect transactions and input prices
         id: collect
         continue-on-error: true
@@ -94,6 +103,12 @@ jobs:
         with:
           path: data/warera_case1_market.json
           key: warera-case1-state-${{ github.run_id }}
+      - name: Hand the crafting ledger to the next run
+        if: ${{ !cancelled() && steps.validate.outcome == 'success' && hashFiles('data/crafting_ledger.json') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: data/crafting_ledger.json
+          key: crafting-ledger-${{ github.run_id }}
       # The write-once archive, the daily book snapshots, the supply series and the
       # equipment day files are committed; the rolling cache is not - see the restore step
       # above - and neither are the served artifacts under public/. Those exclusions keep
