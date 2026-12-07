@@ -2350,6 +2350,8 @@ def main(argv=None):
                         help="Consumer-facing index/summary/price shards; served, not committed")
     parser.add_argument("--books-dir", type=Path, default=ROOT / "data/books",
                         help="Where the daily order-book history is appended.")
+    parser.add_argument("--crafting-ledger", type=Path, default=ROOT / "data/crafting_ledger.json",
+                        help="crafting results already costed, kept between runs (Actions cache, not git)")
     parser.add_argument("--archive-dir", type=Path, default=ROOT / "data/archive",
                         help="Write-once daily sale files; the durable history")
     parser.add_argument("--base-url", choices=(GATEWAY, OFFICIAL), default=DEFAULT_BASE_URL)
@@ -2403,7 +2405,8 @@ def main(argv=None):
         files += write_supply(args.public_dir, args.output.parent, when)
         trade_daily, craft_daily, trade_sales, craft_hours = {}, {}, [], {}
         try:
-            files += crafters.write_crafters(args.public_dir, output, when, args.archive_dir, daily=craft_daily, hours=craft_hours)
+            files += crafters.write_crafters(args.public_dir, output, when, args.archive_dir, daily=craft_daily, hours=craft_hours,
+                                            ledger_file=args.crafting_ledger)
         except Exception as exc:  # extra, like the trader tables
             print(f"Crafter table skipped: {exc}", flush=True)
         try:

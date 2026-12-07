@@ -96,3 +96,59 @@ class CraftersOverTime(unittest.TestCase):
             self.assertEqual(ann['pieces'], 2)
             self.assertEqual(ann['materials'], round(2 * 486 * 0.25 + 16 * 1.0 + 16 * 2.0))
             self.assertEqual(body['window_days'], 30)
+
+
+class Ledger(unittest.TestCase):
+    """Each hour is costed once and kept (data/crafting_ledger.json)."""
+
+    def at(self, hours_ago, now=NOW):
+        return (now - timedelta(hours=hours_ago)).isoformat().replace('+00:00', 'Z')
+
+    def pay(self, extra_steel=(), now=NOW, buy_at=150, sell_at=30):
+        return {'commodities': {
+                    'steel': {'trades': [dict(sold_at=self.at(buy_at), unit_price=2.0, quantity=16, seller_id='m', buyer_id='ann')] + list(extra_steel)},
+                    'scraps': {'trades': [dict(sold_at=self.at(buy_at), unit_price=0.25, quantity=486, seller_id='m', buyer_id='ann')]}},
+                'categories': {'boots5': {'transactions': [dict(sold_at=self.at(sell_at), seller_id='ann', money=200.0, quantity=1)]}}}
+
+    def ann(self, body):
+        return {r[0]: dict(zip(body['columns'], r)) for r in body['crafters']}['ann']
+
+    def test_a_counted_hour_keeps_its_cost_when_prices_and_the_window_move(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            h = {}
+            first = self.ann(crafters.build(self.pay(), NOW, d, h, f'{d}/l.json'))
+            self.assertEqual(first['materials'], round(486 * 0.25 + 16 * 2.0))
+            self.assertEqual(round(sum(h['ann'].values())), 200 - first['materials'])
+            # 5 h later, steel trading at 9.0: the 7-day table is unchanged
+            dear = [dict(sold_at=self.at(1, NOW + timedelta(hours=5)), unit_price=9.0, quantity=500, seller_id='m', buyer_id='bob')]
+            again = self.ann(crafters.build(self.pay(dear), NOW + timedelta(hours=5), d, None, f'{d}/l.json'))
+            self.assertEqual((again['revenue'], again['materials'], again['result']), (first['revenue'], first['materials'], first['result']))
+            # 20 h later: the purchase has left the caches' 7 days and steel trades at 9.0 since
+            later = NOW + timedelta(hours=20)
+            dear = [dict(sold_at=self.at(1, later), unit_price=9.0, quantity=500, seller_id='m', buyer_id='bob')]
+            pay = self.pay(dear)
+            pay['commodities']['steel']['trades'] = [t for t in pay['commodities']['steel']['trades'] if t['sold_at'] > self.at(168, later)]
+            pay['commodities']['scraps']['trades'] = []
+            led = crafters.ledger(d, pay, later, f'{d}/l.json')
+            self.assertEqual([round(x) for x in sum(led.hours['ann'].values(), [])[:2]], [200, first['materials']])
+
+    def test_material_not_bought_is_valued_at_the_last_known_price_not_zero(self):
+        pay = {'commodities': {
+                   'steel': {'trades': [dict(sold_at=self.at(40), unit_price=2.0, quantity=100, seller_id='m', buyer_id='bob')]},
+                   'scraps': {'trades': [dict(sold_at=self.at(40), unit_price=0.25, quantity=1000, seller_id='m', buyer_id='bob')]}},
+               'categories': {'boots5': {'transactions': [dict(sold_at=self.at(30), seller_id='ann', money=200.0, quantity=1)]}}}
+        led = crafters.ledger(None, pay, NOW)                                  # no trades in the hour it sold
+        self.assertEqual(round(sum(v[1] for v in led.hours['ann'].values())), round(486 * 0.25 + 16 * 2.0))
+
+    def test_the_last_two_hours_are_worked_out_each_run_and_not_kept(self):
+        import json, tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            h = {}
+            crafters.build(self.pay(sell_at=0.5), NOW, d, h, f'{d}/l.json')
+            self.assertEqual(round(sum(h['ann'].values())), 200 - round(486 * 0.25 + 16 * 2.0))   # shown now
+            st = json.loads((Path(d) / 'l.json').read_text())
+            self.assertEqual(st['watermark'], (NOW - timedelta(hours=2)).isoformat())
+            self.assertNotIn('ann', st['hours'])                                                   # but not final yet
+            self.assertEqual(st['lots']['ann']['steel'][0][0], 16)                                 # stock still unspent
