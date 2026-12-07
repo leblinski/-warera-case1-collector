@@ -168,25 +168,44 @@ class StillHeld(unittest.TestCase):
             w.case('gloves4', {'dodge': 2}, 6, 'a1', 30.0)
             w.case('boots2', {'armor': 1}, 6, 'a1', 30.0)               # tier 2: not tracked
             w.gear.append(sale('helmet6', {'hp': 7}, 900.0, 5, who='b2') | {'buyer_id': 'a1'})
-            w.gear.append(sale('boots5', {'armor': 4}, 200.0, 4, who='a1'))   # takes the oldest: the craft
+            w.gear.append(sale('boots5', {'armor': 4}, 200.0, 4, who='a1'))   # takes the newest: the case one
             rows, _, held = w.run(values={'boots5': {'rolls': {'armor=4': {'price': 250.0}}}, 'gloves4': {'level': 40.0}})
-            self.assertEqual((rows['a1']['crafted'], rows['a1']['pieces'], rows['a1']['held']), (1, 1, 0))
-            self.assertEqual(held['a1'][2:], [0, 0])                    # crafting holds nothing
+            self.assertEqual((rows['a1']['crafted'], rows['a1']['pieces'], rows['a1']['revenue'], rows['a1']['held']), (1, 0, 0, 1))
             led = crafters.ledger(w.arch, w.payload(), NOW)
             got = {k: [r[1:] for r in v] for k, v in led.held['a1'].items()}
-            self.assertEqual(got, {'boots5|armor=4': [[30.0, 'k']], 'gloves4|dodge=2': [[30.0, 'k']], 'helmet6|hp=7': [[900.0, 'b']]})
+            self.assertEqual(got, {'boots5|armor=4': [[round(COST, 4)]], 'gloves4|dodge=2': [[30.0, 'k']], 'helmet6|hp=7': [[900.0, 'b']]})
             self.assertNotIn('b2', led.held)
 
     def test_a_sold_case_piece_leaves_crafting_alone(self):
         with tempfile.TemporaryDirectory() as d:
             w = World(d)
-            w.case('boots5', {'armor': 4}, 9, 'a1', 30.0)
             w.steel.append(buy('steel', 16, 2.0, 10, who='a1')); w.scraps.append(buy('scraps', 486, 0.25, 10, who='a1'))
-            w.craft('boots5', {'armor': 4}, 8, who='a1')
-            w.gear.append(sale('boots5', {'armor': 4}, 200.0, 4, who='a1'))   # the case one: older
+            w.craft('boots5', {'armor': 4}, 9, who='a1')
+            w.case('boots5', {'armor': 4}, 8, 'a1', 30.0)
+            w.gear.append(sale('boots5', {'armor': 4}, 200.0, 4, who='a1'))   # the case one: newer
             rows, _, held = w.run(values={'boots5': {'rolls': {'armor=4': {'price': 250.0}}}})
             self.assertEqual((rows['a1']['pieces'], rows['a1']['revenue'], rows['a1']['held']), (0, 0, 1))
             self.assertEqual(rows['a1']['held_gain'], round(250 - COST))
+
+    def test_a_piece_gone_unseen_does_not_take_later_sales(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World(d)
+            w.gear.append(sale('helmet5', {'criticalDamages': 93}, 120.0, 100, who='s1') | {'buyer_id': 'a1'})   # worn out since
+            w.gear.append(sale('helmet5', {'criticalDamages': 93}, 121.0, 30, who='s2') | {'buyer_id': 'a1'})
+            w.gear.append(sale('helmet5', {'criticalDamages': 93}, 124.0, 20, who='a1'))   # resold the new one
+            led = crafters.ledger(w.arch, w.payload(), NOW)
+            self.assertEqual([r[1] for r in led.held['a1']['helmet5|criticalDamages=93']], [120.0])
+
+    def test_dismantles_logged_without_rolls_take_bought_pieces(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World(d)
+            w.gear.append(sale('helmet5', {'criticalDamages': 96}, 122.0, 60, who='s1') | {'buyer_id': 'a1'})
+            w.gear.append(sale('helmet5', {'criticalDamages': 97}, 121.0, 50, who='s2') | {'buyer_id': 'a1'})
+            day = (NOW - timedelta(hours=30)).date().isoformat()
+            w.days[day] = cases._new_day(); w.days[day]['players']['a1'] = {'d': {'helmet5': 1, 'boots1': 3}, 'ds': 90.0}
+            w.run()
+            led = crafters.ledger(w.arch, w.payload(), NOW)
+            self.assertEqual(list(led.held['a1']), ['helmet5|criticalDamages=97'])     # the older one went
 
     def test_shards_carry_price_and_time_to_sell(self):
         with tempfile.TemporaryDirectory() as d:
