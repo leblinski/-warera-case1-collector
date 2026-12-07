@@ -24,6 +24,7 @@ import alliances
 import cases
 import reach
 import resting
+import thin
 import crafters
 import daily
 import pnl
@@ -2439,6 +2440,10 @@ def main(argv=None):
             files += resting.write_resting(args.public_dir, args.archive_dir, args.books_dir, output, when)
         except Exception as exc:
             print(f"Resting odds skipped: {exc}", flush=True)
+        try:  # how much usually sits near the best price, per good and side (thin-book alerts), daily
+            files += thin.write_thin(args.public_dir, args.archive_dir, args.books_dir, output, when)
+        except Exception as exc:
+            print(f"Thin-book table skipped: {exc}", flush=True)
         print(f"Saved {output['health']['transaction_count']} transactions and {files} published files"
               f"{' plus a book snapshot' if books else ''}"
               f"{f'; valued {len(gear)} equipment items' if gear else ''}; status={output['status']}")
