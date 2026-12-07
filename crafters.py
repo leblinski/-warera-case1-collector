@@ -298,7 +298,7 @@ def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=Non
     """Last 7 days, by craft time: each crafter's tier 4+ pieces crafted in the window, what the
     ones they sold or dismantled returned against what they cost to make, and what the ones they
     still hold are worth today (see the top). `hours`, when given, collects each crafter's result
-    by craft hour, and `held`, [24h, 7d] gain on what they still hold, for the top bar."""
+    by craft hour, and `held`, [24h, 7d] gain on what they still hold and [24h, 7d] pieces, for the top bar."""
     since = now - WINDOW
     first, day1 = _hk(since), _hk(now - timedelta(hours=24))
     led = ledger(archive_dir, payload, now, ledger_file)
@@ -314,7 +314,7 @@ def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=Non
         if hours is not None:
             hours[pid] = {h: v[2] - v[3] + v[5] - v[6] for h, v in led.made.get(pid, {}).items() if h >= first}
         if held is not None:
-            held[pid] = [s1["held_gain"], s7["held_gain"]]
+            held[pid] = [s1["held_gain"], s7["held_gain"], s1["held"], s7["held"]]
         r = tot["players"].get(pid) or [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, {}]
         tiers, need_scrap = [], 0
         for tier, slots in sorted(led.gear.get(pid, {}).items(), key=lambda kv: int(kv[0])):

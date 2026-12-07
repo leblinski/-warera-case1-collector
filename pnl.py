@@ -1,7 +1,7 @@
 """Profit over the last 24 hours and 7 days, for every player and every country's treasury, for
 the suite's top bar. Small on purpose: a page reads one row, not a month of fills.
 
-  players   - id: [trading 24h, trading 7d, crafting 24h, crafting 7d, held 24h, held 7d]
+  players   - id: [trading 24h, trading 7d, crafting 24h, crafting 7d, held 24h, held 7d, held pieces 24h, 7d]
   countries - id: [treasury trading 24h, treasury trading 7d]
 
 Trading is realised profit, as on the trader tables: a sale in the window matched to that
@@ -36,14 +36,16 @@ def _sum(sales, now):
 
 def build(now, trade_sales, treasury_sales, craft_hours, craft_held=None):
     """trade_sales / treasury_sales: [(id, unix time, profit)]; craft_hours: {id: {'YYYY-MM-DDTHH': profit}} by
-    craft hour; craft_held: {id: [24h, 7d]}."""
+    craft hour; craft_held: {id: [24h, 7d, pieces 24h, pieces 7d]}."""
     day_key = (now - timedelta(hours=24)).strftime("%Y-%m-%dT%H")
     week_key = (now - timedelta(days=7)).strftime("%Y-%m-%dT%H")
-    players = {pid: [r[0], r[1], 0.0, 0.0, 0.0, 0.0] for pid, r in _sum(trade_sales, now).items()}
-    for pid, (h1, h7) in (craft_held or {}).items():
-        r = players.setdefault(pid, [0.0] * 6); r[4] += h1; r[5] += h7
+    players = {pid: [r[0], r[1], 0.0, 0.0, 0.0, 0.0, 0, 0] for pid, r in _sum(trade_sales, now).items()}
+    for pid, h in (craft_held or {}).items():
+        r = players.setdefault(pid, [0.0] * 6 + [0, 0])
+        for i, v in enumerate(h[:4]):
+            r[4 + i] += v
     for pid, hours in (craft_hours or {}).items():
-        r = players.setdefault(pid, [0.0] * 6)
+        r = players.setdefault(pid, [0.0] * 6 + [0, 0])
         for h, v in hours.items():
             if h >= week_key:
                 r[3] += v
@@ -51,7 +53,7 @@ def build(now, trade_sales, treasury_sales, craft_hours, craft_held=None):
                     r[2] += v
     countries = {acct[2:]: r for acct, r in _sum(treasury_sales, now).items() if acct.startswith("c:")}
     return {"generated_at": now.isoformat(),
-            "columns": {"players": ["trading_24h", "trading_7d", "crafting_24h", "crafting_7d", "held_24h", "held_7d"],
+            "columns": {"players": ["trading_24h", "trading_7d", "crafting_24h", "crafting_7d", "held_24h", "held_7d", "held_pieces_24h", "held_pieces_7d"],
                         "countries": ["treasury_24h", "treasury_7d"]},
             "players": {pid: [round(v) for v in r] for pid, r in sorted(players.items()) if any(round(v) for v in r)},
             "countries": {cid: [round(v) for v in r] for cid, r in sorted(countries.items())}}
