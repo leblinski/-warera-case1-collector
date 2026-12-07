@@ -41,6 +41,11 @@ class World:
                 raw.update(itemCode='scraps', quantity=scraps)
             cases.fold(body, 'dis' if kind == 'dis' else 'craft', raw)
 
+    def case(self, code, rolls, hours_ago, who, price):
+        t = NOW - timedelta(hours=hours_ago)
+        body = self.days.setdefault(t.date().isoformat(), cases._new_day())
+        cases.fold(body, 'case1', {'createdAt': at(hours_ago), 'buyerId': who, 'item': {'code': code, 'skills': rolls}}, price=price)
+
     def payload(self):
         cats = {}
         for t in self.gear:
@@ -144,6 +149,67 @@ class CraftTime(unittest.TestCase):
             w = World(d)
             w.craft('boots3', {'armor': 1}, 8); w.craft('flask1', {}, 8)
             self.assertEqual(w.run()[0], {})
+
+
+class StillHeld(unittest.TestCase):
+    """Every tier 4+ piece a player holds, wherever it came from, for the suite's "Still yours"."""
+
+    def held(self, w, values=None):
+        w.run(values=values)
+        led = crafters.Ledger(json.loads((w.arch / 'ledger.json').read_text()))
+        return led
+
+    def test_pieces_from_cases_and_bought_are_held_but_not_crafting(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World(d)
+            w.steel.append(buy('steel', 16, 2.0, 10, who='a1')); w.scraps.append(buy('scraps', 486, 0.25, 10, who='a1'))
+            w.craft('boots5', {'armor': 4}, 8, who='a1')
+            w.case('boots5', {'armor': 4}, 7, 'a1', 30.0)              # the same piece from a case, later
+            w.case('gloves4', {'dodge': 2}, 6, 'a1', 30.0)
+            w.case('boots2', {'armor': 1}, 6, 'a1', 30.0)               # tier 2: not tracked
+            w.gear.append(sale('helmet6', {'hp': 7}, 900.0, 5, who='b2') | {'buyer_id': 'a1'})
+            w.gear.append(sale('boots5', {'armor': 4}, 200.0, 4, who='a1'))   # takes the oldest: the craft
+            rows, _, held = w.run(values={'boots5': {'rolls': {'armor=4': {'price': 250.0}}}, 'gloves4': {'level': 40.0}})
+            self.assertEqual((rows['a1']['crafted'], rows['a1']['pieces'], rows['a1']['held']), (1, 1, 0))
+            self.assertEqual(held['a1'][2:], [0, 0])                    # crafting holds nothing
+            led = crafters.ledger(w.arch, w.payload(), NOW)
+            got = {k: [r[1:] for r in v] for k, v in led.held['a1'].items()}
+            self.assertEqual(got, {'boots5|armor=4': [[30.0, 'k']], 'gloves4|dodge=2': [[30.0, 'k']], 'helmet6|hp=7': [[900.0, 'b']]})
+            self.assertNotIn('b2', led.held)
+
+    def test_a_sold_case_piece_leaves_crafting_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World(d)
+            w.case('boots5', {'armor': 4}, 9, 'a1', 30.0)
+            w.steel.append(buy('steel', 16, 2.0, 10, who='a1')); w.scraps.append(buy('scraps', 486, 0.25, 10, who='a1'))
+            w.craft('boots5', {'armor': 4}, 8, who='a1')
+            w.gear.append(sale('boots5', {'armor': 4}, 200.0, 4, who='a1'))   # the case one: older
+            rows, _, held = w.run(values={'boots5': {'rolls': {'armor=4': {'price': 250.0}}}})
+            self.assertEqual((rows['a1']['pieces'], rows['a1']['revenue'], rows['a1']['held']), (0, 0, 1))
+            self.assertEqual(rows['a1']['held_gain'], round(250 - COST))
+
+    def test_shards_carry_price_and_time_to_sell(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World(d)
+            w.case('boots5', {'armor': 4}, 9, 'a1', 30.0)
+            w.case('boots5', {'armor': 4}, 3, 'a1', 32.0)
+            w.case('gloves4', {'dodge': 2}, 6, 'f0', 20.0)
+            for h, listed in ((30, 31), (20, 23), (10, 16)):               # 1h, 3h, 6h on the market
+                w.gear.append(sale('boots5', {'armor': 4}, 200.0, h, who='zz') | {'offer_created_at': at(listed)})
+            w.gear.append(sale('gloves4', {'dodge': 9}, 50.0, 2, who='zz') | {'offer_created_at': at(4)})
+            values = {'boots5': {'rolls': {'armor=4': {'price': 250.0}}}, 'gloves4': {'level': 40.0}}
+            w.run(values=values)
+            pub = Path(d) / 'public'
+            led = crafters.ledger(w.arch, w.payload(), NOW, w.arch / 'ledger.json')
+            crafters.write_held(pub, led, values, w.payload(), NOW)
+            self.assertEqual(sorted(p.name for p in (pub / 'held').iterdir()), sorted(f'{c}.json' for c in crafters.HELD_SHARDS))
+            one = json.loads((pub / 'held' / 'a1.json').read_text())
+            self.assertEqual(one['players']['a1'], [['boots5', 'armor=4', 'k', 2, crafters._hk(NOW - timedelta(hours=9)),
+                                                     crafters._hk(NOW - timedelta(hours=3)), 62.0]])
+            self.assertEqual(one['px']['boots5|armor=4'], [250.0, 0, 3 * 3600])
+            zero = json.loads((pub / 'held' / 'f0.json').read_text())
+            self.assertEqual(zero['px']['gloves4|dodge=2'], [40.0, 1, 2 * 3600])   # by level; the item's time, too few of its own
+            self.assertEqual(json.loads((pub / 'held' / '00.json').read_text())['players'], {})
 
 
 class CraftersOverTime(unittest.TestCase):
