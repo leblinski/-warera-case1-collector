@@ -294,7 +294,7 @@ def _archived(archive_dir, first, before):
     return out
 
 
-def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=None, held=None):
+def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=None, held=None, keep=None):
     """Last 7 days, by craft time: each crafter's tier 4+ pieces crafted in the window, what the
     ones they sold or dismantled returned against what they cost to make, and what the ones they
     still hold are worth today (see the top). `hours`, when given, collects each crafter's result
@@ -302,6 +302,8 @@ def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=Non
     since = now - WINDOW
     first, day1 = _hk(since), _hk(now - timedelta(hours=24))
     led = ledger(archive_dir, payload, now, ledger_file)
+    if keep is not None:
+        keep["ledger"] = led
     tot = _new()
     for _, agg in from_payload(payload, since, hourly=True):
         merge(tot, agg)
@@ -339,7 +341,7 @@ def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=Non
 
 
 # ---- The ledger ----------------------------------------------------------------------------
-LEDGER_V = 3                         # 3: by craft time, from the game's craft log
+LEDGER_V = 4                         # 3: by craft time, from the game's craft log; 4: pieces from cases and bought too
 LEDGER_LAG = timedelta(hours=2)      # an hour is final this long after it ends
 PIECE_DAYS = 8                       # pieces (and their results) kept this long after crafting
 AIM_DAYS = 30
@@ -373,9 +375,12 @@ def _value(gear, code, roll):
 class Ledger:
     """Each player's steel and scrap in stock ([qty, price, hour], oldest first), the last market
     prices, their recent crafts by tier and slot (the aim rule), crafts and dismantles read from
-    the game's log but not yet costed (pending, by hour), the pieces they crafted and still hold
-    ({"code|rolls": [[craft hour, cost], ...]}) and, by craft hour, what came of them
-    (made: [crafted, sold, sold for, their cost, dismantled, scrap value, their cost])."""
+    the game's log but not yet costed (pending, by hour), the tier 4+ pieces they still hold
+    ({"code|rolls": [[hour got, cost], ...]} for ones they crafted, [hour, cost, "k"] for ones a case
+    gave them, costed at the case's price then, and [hour, paid, "b"] for ones they bought) and, by
+    craft hour, what came of the crafted ones (made: [crafted, sold, sold for, their cost,
+    dismantled, scrap value, their cost]). A sale or dismantle takes the oldest piece with that
+    code and those rolls, whatever its source; only crafted ones count toward crafting profit."""
 
     def __init__(self, state=None):
         st = state or {}
@@ -413,14 +418,22 @@ class Ledger:
         return slot if k / n >= AIM_SHARE else None
 
     def _out(self, pid, code, roll, hk):
-        """The oldest piece they crafted with this code and these rolls, by hk: (craft hour, cost)."""
+        """The oldest piece they hold with this code and these rolls, by hk: (hour, cost, source)."""
         rows = self.held.get(pid, {}).get(f"{code}|{roll}")
         if not rows or rows[0][0] > hk:
             return None
-        h, cost = rows.pop(0)
+        row = rows.pop(0)
         if not rows:
             del self.held[pid][f"{code}|{roll}"]
-        return h, cost
+        return row[0], row[1], (row[2] if len(row) > 2 else "c")
+
+    def _in(self, pid, code, roll, hk, cost, src):
+        rows = self.held.setdefault(pid, {}).setdefault(f"{code}|{roll}", [])
+        row = [hk, round(cost, 4), src]
+        i = len(rows)
+        while i and rows[i - 1][0] > hk:                         # oldest first
+            i -= 1
+        rows.insert(i, row)
 
     def _made(self, pid, h):
         return self.made.setdefault(pid, {}).setdefault(h, [0, 0, 0.0, 0.0, 0, 0.0, 0.0])
@@ -460,10 +473,19 @@ class Ledger:
                     c2, _ = self._take(pid, "scraps", scrap_n(t), self.price["scraps"])
                     rows.append([hk, round(c1 + c2, 4)])
                 self._made(pid, hk)[0] += n
-        for seller, code, roll, price in agg.get("sales", []):
+            for e in ev:
+                if e[0] == "k":                                   # from a case, at the case's price
+                    _, code, roll, n, gold = e
+                    for _ in range(n):
+                        self._in(pid, code, roll, hk, gold / n, "k")
+        for sale in agg.get("sales", []):
+            seller, code, roll, price = sale[:4]
+            buyer = sale[4] if len(sale) > 4 else None
             got = self._out(seller, code, roll, hk)
-            if got:
+            if got and got[2] == "c":
                 m = self._made(seller, got[0]); m[1] += 1; m[2] += price; m[3] += got[1]
+            if buyer and buyer != seller:
+                self._in(buyer, code, roll, hk, price, "b")
         for pid, ev in todo.items():
             for e in ev:
                 if e[0] != "d":
@@ -471,7 +493,7 @@ class Ledger:
                 _, code, roll, n, scraps = e
                 for _ in range(n):
                     got = self._out(pid, code, roll, hk)
-                    if got:
+                    if got and got[2] == "c":
                         m = self._made(pid, got[0]); m[4] += 1; m[5] += scraps / n * (self.price["scraps"] or 0.0); m[6] += got[1]
 
     def summary(self, pid, start, gear):
@@ -484,8 +506,9 @@ class Ledger:
         for key, rows in self.held.get(pid, {}).items():
             code, roll = key.split("|", 1)
             val = _value(gear, code, roll)
-            for h, cost in rows:
-                if h >= start:
+            for row in rows:
+                h, cost = row[0], row[1]
+                if h >= start and (len(row) < 3 or row[2] == "c"):
                     s["held"] += 1
                     if val is None:
                         s["unvalued"] += 1
@@ -534,7 +557,7 @@ class Ledger:
             del self.seen[day]
 
     def read_crafts(self, archive_dir, days, drop_before=None, clamp=None):
-        """New tier 4+ crafts and dismantles from the cases day files (data/archive/cases), each
+        """New tier 4+ crafts, dismantles and case drops from the cases day files (data/archive/cases), each
         counted once (seen), into pending at the hour they happened: by hour where the file has
         it (from 7 Dec 2026), else at the start of the day. Before drop_before: left out (older
         than the window); before clamp (an hour already final): at clamp."""
@@ -547,7 +570,8 @@ class Ledger:
                 body = json.load(f)
             seen = self.seen.setdefault(day, {})
             for pid, p in body.get("players", {}).items():
-                for kind, total, hourly in (("c", p.get("cr") or {}, p.get("ch") or {}), ("d", p.get("dr") or {}, p.get("dh") or {})):
+                for kind, total, hourly in (("c", p.get("cr") or {}, p.get("ch") or {}), ("d", p.get("dr") or {}, p.get("dh") or {}),
+                                            ("k", {}, p.get("kh") or {})):
                     want = {}
                     for hh, codes in hourly.items():
                         for code, rolls in codes.items():
@@ -576,7 +600,7 @@ class Ledger:
                             continue
                         if clamp and hk < clamp:
                             hk = clamp
-                        ev = ["c", code, roll, n] if kind == "c" else ["d", code, roll, n, round(v[1] - had[1], 4)]
+                        ev = ["c", code, roll, n] if kind == "c" else [kind, code, roll, n, round(v[1] - had[1], 4)]
                         self.pending.setdefault(hk, {}).setdefault(pid, []).append(ev)
 
 
@@ -611,7 +635,7 @@ def _gear_sale(agg, t, code=None):
     add_gear(agg, t.get("seller_id"), tier, slot, price)
     if craft_piece(code)[0] and t.get("seller_id"):
         for _ in range(int(t["quantity"])):
-            agg.setdefault("sales", []).append([t["seller_id"], code, roll_key(t.get("skills")), price])
+            agg.setdefault("sales", []).append([t["seller_id"], code, roll_key(t.get("skills")), price, t.get("buyer_id")])
 
 
 def hours_between(archive_dir, payload, since, until):
@@ -749,11 +773,97 @@ def build_long(archive_dir, payload, now, days=LONG_DAYS, daily=None):
     return score(window, now, since, days, seed, daily)
 
 
+# ---- Still held: each player's tier 4+ pieces, for the suite's "Still yours" ------------------
+HELD_SHARDS = [f"{i:02x}" for i in range(256)]   # by the player id's last two characters (its first ones are a timestamp)
+SELL_MIN = 3                         # sales of one roll before its own time to sell is used, else the item's
+
+
+def _median(xs):
+    xs = sorted(xs)
+    n = len(xs)
+    return None if not n else (xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2)
+
+
+def sell_times(payload, now, days=7):
+    """{code: {roll: seconds, "": seconds}}: how long tier 4+ pieces took to sell (listed to sold),
+    median over the collector's last `days` of sales, by item and rolls and for the item overall."""
+    since, out = now - timedelta(days=days), {}
+    for code, cat in (payload or {}).get("categories", {}).items():
+        if not craft_piece(code)[0]:
+            continue
+        by = defaultdict(list)
+        for t in cat.get("transactions") or []:
+            secs = t.get("time_to_sell_seconds")
+            if secs is None and t.get("offer_created_at") and t.get("sold_at"):
+                secs = (_ts(t["sold_at"]) - _ts(t["offer_created_at"])).total_seconds()
+            if secs is None or secs < 0 or not t.get("sold_at") or _ts(t["sold_at"]) < since:
+                continue
+            by[roll_key(t.get("skills"))].append(secs); by[""].append(secs)
+        if by:
+            out[code] = {k: round(_median(v)) for k, v in by.items() if k == "" or len(v) >= SELL_MIN}
+    return out
+
+
+def holdings(led, gear, sells, now):
+    """The held pieces as {shard: {"players": {pid: rows}, "px": {"code|rolls": [price, by level, sells in]}}},
+    a row being [code, rolls, source (c crafted, k case, b bought), pieces, oldest hour, newest hour,
+    cost of them all]. Price: the gear valuation's for those rolls, else the item's level (by level 1);
+    sells in: seconds, the rolls' own median or the item's, null if unknown."""
+    out = {c: {"players": {}, "px": {}} for c in HELD_SHARDS}
+    keep = _hk(now - timedelta(days=PIECE_DAYS))
+    for pid, keys in led.held.items():
+        shard = out.get(pid[-2:].lower())
+        if shard is None:
+            continue
+        rows = []
+        for key, pieces in keys.items():
+            code, roll = key.split("|", 1)
+            by = {}
+            for row in pieces:
+                if row[0] < keep:
+                    continue
+                src = row[2] if len(row) > 2 else "c"
+                a = by.setdefault(src, [row[0], row[0], 0, 0.0])
+                a[0] = min(a[0], row[0]); a[1] = max(a[1], row[0]); a[2] += 1; a[3] += row[1]
+            for src, (first, last, n, cost) in sorted(by.items()):
+                rows.append([code, roll, src, n, first, last, round(cost, 2)])
+            if by and key not in shard["px"]:
+                g = (gear or {}).get(code) or {}
+                r = (g.get("rolls") or {}).get(roll) or {}
+                price, level = (r.get("price"), 0) if r.get("price") is not None else (g.get("level"), 1)
+                st = (sells or {}).get(code) or {}
+                secs = st.get(roll, st.get(""))
+                shard["px"][key] = [round(float(price), 4) if price is not None else None, level, secs]
+        if rows:
+            rows.sort(key=lambda x: (x[0], x[1], x[2]))
+            shard["players"][pid] = rows
+    return out
+
+
+def write_held(public_dir, led, gear, payload, now):
+    """public/held/<last two characters of the player id>.json, every shard every run (an empty one
+    clears what was there)."""
+    folder = Path(public_dir) / "held"
+    folder.mkdir(parents=True, exist_ok=True)
+    shards = holdings(led, gear, sell_times(payload, now), now)
+    for c, body in shards.items():
+        body = {"generated_at": now.isoformat(), "days": PIECE_DAYS,
+                "columns": ["code", "rolls", "source", "pieces", "first_hour", "last_hour", "cost"],
+                "px_columns": ["price", "by_level", "sells_in_seconds"], **body}
+        tmp = folder / f"{c}.json.tmp"
+        tmp.write_text(json.dumps(body, separators=(",", ":")), encoding="utf-8")
+        tmp.replace(folder / f"{c}.json")
+    return len(shards)
+
+
 def write_crafters(public_dir, payload, now, archive_dir=None, daily=None, hours=None, ledger_file=None, gear=None, held=None):
     Path(public_dir).mkdir(parents=True, exist_ok=True)
-    (Path(public_dir) / "crafters.json").write_text(json.dumps(build(payload, now, archive_dir, hours, ledger_file, gear, held), separators=(",", ":")), encoding="utf-8")
+    keep = {}
+    (Path(public_dir) / "crafters.json").write_text(json.dumps(build(payload, now, archive_dir, hours, ledger_file, gear, held, keep),
+                                                               separators=(",", ":")), encoding="utf-8")
+    files = 1 + write_held(public_dir, keep["ledger"], gear, payload, now)
     if archive_dir is None:
-        return 1
+        return files
     write_crafting_days(archive_dir, now)
     (Path(public_dir) / "crafters30.json").write_text(json.dumps(build_long(archive_dir, payload, now, daily=daily), separators=(",", ":")), encoding="utf-8")
-    return 2
+    return files + 1

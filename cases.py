@@ -18,6 +18,8 @@ folds it into day totals (data/archive/cases/<day>.json.gz, committed):
                "ch": {"HH": {code: {roll: n}}}, "dh": {"HH": {code: {roll: [n, scraps]}}}
                                                  tier 4+ gear crafted / dismantled, by hour (from
                                                  7 Dec 2026), for crafting profit by craft time
+               "kh": {"HH": {code: {roll: [n, gold]}}}  tier 4+ gear from cases, by hour, at the case's
+                                                 price then (from 7 Dec 2026), for what they still hold
 
 A case is costed at what it was trading for when it was opened (the last market fill at or
 before that moment, from the collector's own fills), whether the player bought it or it
@@ -183,6 +185,9 @@ def fold(day, stream, raw, price=None):
             hr = str(raw.get("createdAt") or "")[11:13]           # the hour, so trading profit can take
             if hr.isdigit():                                      # openings off case buys in order
                 h = p.setdefault("oh", {}).setdefault(stream, {}); h[hr] = h.get(hr, 0) + 1
+                if craft_piece(code)[0]:                          # tier 4+ gear, by hour and rolls, at the
+                    k = p.setdefault("kh", {}).setdefault(hr, {}).setdefault(code, {}).setdefault(roll_key(item.get("skills")), [0, 0.0])
+                    k[0] += 1; k[1] += price or 0.0               # case's price: what they still hold
         return
     scraps = float(raw.get("quantity") or 0) if raw.get("itemCode") == "scraps" else 0.0
     key, pk, sk = ("dis", "d", "ds") if stream == "dis" else ("craft", "c", "cs")
