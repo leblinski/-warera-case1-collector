@@ -170,3 +170,66 @@ class Cases(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Loot(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.arch = Path(self.tmp.name) / 'a'
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_battle_loot_is_kept_per_player_and_valued(self):
+        at = '2026-12-02T11:04:00.000Z'
+        drop = {'_id': 'l1', 'createdAt': at, 'buyerId': 'ann', 'transactionType': 'battleLoot',
+                'item': {'code': 'boots5', 'skills': {'dodge': 33}}}
+        cases_ = {'_id': 'l2', 'createdAt': at, 'buyerId': 'ann', 'transactionType': 'battleLoot', 'itemCode': 'case1', 'quantity': 2}
+        knife = {'_id': 'l3', 'createdAt': at, 'buyerId': 'bob', 'transactionType': 'battleLoot', 'item': {'code': 'knife', 'skills': {'attack': 9}}}
+        state, read = cases.collect(Feed({'battleLoot': [drop, cases_, knife]}), self.arch, NOW, payload={})
+        self.assertEqual(read['loot'], 3)
+        day = cases._load_day(self.arch / 'cases', '2026-12-02')
+        self.assertEqual(day['loot'], {'boots5': {'dodge=33': 1}, 'case1': {'': 2}, 'knife': {'attack=9': 1}})
+        self.assertEqual(day['players']['ann']['lc'], {'boots5': 1, 'case1': 2})
+        self.assertEqual(day['players']['ann']['lh'], {'11': {'boots5': {'dodge=33': [1, 0.0]}}})
+        self.assertNotIn('lh', day['players']['bob'])               # tier 1: not held
+        gear = {'boots5': {'level': 170.0, 'rolls': {'dodge=33': {'price': 180.0}}}, 'knife': {'level': 1.0, 'rolls': {}}}
+        body = cases.build(self.arch, {'commodities': {'case1': {'price': 3.0}}}, gear, NOW)['windows']['7']
+        rows = {r[0]: dict(zip(body['player_columns'], r)) for r in body['players']}
+        self.assertEqual((rows['ann']['loot_items'], rows['ann']['loot_value']), (3, 186.0))
+        self.assertEqual(body['loot']['case1'], [2, 3.0])
+
+
+class Backfill(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.arch = Path(self.tmp.name) / 'a'
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_heavy_openers_get_their_case_rolls_back_once(self):
+        store = self.arch / 'cases'; store.mkdir(parents=True)
+        day = cases._new_day()
+        day['players']['ann'] = {'o': {'case1': 150}}
+        day['players']['zed'] = {'o': {'case1': 3}, 'kh': {'11': {}}}          # keeping began at 11:00
+        cases._save_day(store, '2026-12-02', day)
+        mine = [tx(i, 'open', 'boots5' if i % 2 else 'boots1', f'2026-12-02T{h:02d}:0{i}:00.000Z', skills={'dodge': 30 + i})
+                for i, h in ((1, 11), (3, 9), (5, 8), (2, 8))]
+        calls = []
+
+        def game(proc, q):
+            calls.append(q)
+            if q.get('userId') == 'ann':
+                start = int(q.get('cursor') or 0)
+                return {'items': mine[start:start + 2], 'nextCursor': str(start + 2) if start + 2 < len(mine) else None}
+            return {'items': [], 'nextCursor': None}
+        pay = {'commodities': {'case1': {'price': 3.0, 'trades': []}}}
+        state, _ = cases.collect(game, self.arch, NOW, payload=pay)
+        self.assertEqual(state['backfill']['filter'], 'userId')
+        self.assertEqual(state['backfill']['pieces'], 2)          # 09:03 and 08:05; 11:01 is already kept, 08:02 tier 1
+        kh = cases._load_day(store, '2026-12-02')['players']['ann']['kh']
+        self.assertEqual(kh, {'09': {'boots5': {'dodge=33': [1, 3.0]}}, '08': {'boots5': {'dodge=35': [1, 3.0]}}})
+        n = len(calls)
+        cases.collect(game, self.arch, NOW, payload=pay)
+        self.assertFalse([q for q in calls[n:] if q.get('userId')])  # never again
