@@ -1,5 +1,6 @@
 """Profit day by day, summed by country: trading (realised, by the day of the sale) and crafting
-(gear sold that day against what its steel and scrap cost), over the last 30 days.
+(each piece by the day it was crafted, as the crafting table; before 2 Dec 2026, gear sold that
+day against what its steel and scrap cost), over the last 30 days.
 
 Per country rather than per player so the file stays small; a page sums countries into
 alliances. Players count for the country they are in now. Writes public/daily.json.

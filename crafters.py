@@ -2,25 +2,25 @@
 
 The recipe is the Calculator's: a tier-t craft uses 6*3^(t-1) scrap and 2^(t-1) steel for a
 random piece of that tier (30% weapon, 14% each armour slot); aiming at one slot costs the
-same scrap and twice the steel. A player who bought steel and kept it, and sold gear, is
-counted as a crafter. Each piece they sold is costed as crafted: a tier where one slot is
-most of their sales (60%+, from 20 pieces) as aimed at it, otherwise as random. Each sale uses
-up the steel and scrap they had bought, oldest first, at what they paid; what they had not
-bought - older stock, own production, scrap from worn gear - is valued at that day's market
-price. 'Own scrap' marks a crafter who bought less than half the scrap their gear needed.
+same scrap and twice the steel. The log does not say which crafts were aimed, so it is told
+from how each player's crafts of a tier fall across the slots (aim_shares): a slot is aimed at
+when random crafting would give that many of it less than 1% of the time, and only its surplus
+over what random crafting explains is costed at twice the steel. A crafter who aims at helmets
+for 40 of 100 crafts and crafts the other 60 at random pays 1.89x steel per helmet, not 2x.
+'Own scrap' marks a crafter who bought less than half the scrap their gear needed.
 
 Countries cannot craft: steel or scrap bought for a country (labelled since 30 Nov 2026) is
 not material. Before the label, such buys cannot be told from a minister's own, which can only
 inflate their steel unused and blend into their average price - it cannot make gear sales.
 
-7 days comes from the collector's own caches. 30 days comes from the archive: each finished day
-is boiled down once to per-player totals (data/archive/crafting/<day>.json.gz, ~175 kB), and a
-run sums the last 30 of those plus today.
+Steel and scrap bought over 30 days come from the archive: each finished day is boiled down
+once to per-player totals (data/archive/crafting/<day>.json.gz, ~175 kB), and a run sums the
+last 30 of those plus today.
 
 The 7-day table and the top bar's crafting figures go by craft time, from the game's own craft
 log (cases.py reads it: who crafted which piece, with which rolls, at what hour). Tier 4+ gear
 only: lower tiers cost more to make than they sell for and are crafted for other reasons.
-  - Each piece is costed when it is crafted: its steel and scrap by the recipe (aimed or random
+  - Each piece is costed when it is crafted: its steel and scrap by the recipe (its aimed share
     from that player's last 30 days of crafts), taken from what they had bought, oldest first,
     at what they paid; what they had not bought at the market price then (the last known one).
   - A sale of that player's gear is matched to a piece they crafted with the same code and
@@ -36,14 +36,20 @@ The ledger (data/crafting_ledger.json) is handed from run to run in the Actions 
 rolling cache: it changes every run, and a file like that committed every 15 minutes bloats the
 repository. An hour is final 2 hours after it ends; until then it is worked out afresh each run.
 Crafts are logged by hour from 7 Dec 2026; those before it are taken at the start of their day.
+Each player's crafts are logged from 2 Dec 2026 (CRAFT_LOG_FROM), with their rolls from 6 Dec:
+a craft without rolls matches a sale or dismantle of that item whose rolls match nothing else.
 
-The 30-day table (crafters30.json) is still costed from gear sold, as described above it.
+The 30-day table (crafters30.json) and profit by day (daily.json) come from the same ledger,
+which keeps pieces 31 days. Days in the window before CRAFT_LOG_FROM (until 1 Jan 2027) still
+come from gear sold: each sale costed as crafted, from the steel and scrap that player had
+bought, oldest first (score), and kept apart in each row's before_log.
 
 """
 from __future__ import annotations
 
 import gzip
 import json
+import math
 import re
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
@@ -56,7 +62,47 @@ SEED_DAYS = 15    # days before a window whose purchases are its starting stock
 # Crafting tiers 1-3 costs a third to a half more than the piece sells for (measured over 83
 # days), so nobody crafts them: that gear comes from cases. Only tier 4 and up counts as crafted.
 MIN_TIER = 4
-AIM_SHARE, AIM_MIN = 0.6, 20
+RANDOM_P = {"weapon": 0.30, "helmet": 0.14, "chest": 0.14, "boots": 0.14, "gloves": 0.14, "pants": 0.14}
+AIM_P = 0.01        # a slot is aimed at when random crafting would give that many of it less than 1% of the time
+CRAFT_LOG_FROM = "2026-12-02"   # each player's crafts are in the game's log from this day; before it, from gear sold
+
+
+def _tail(k, n, p):
+    """P(X >= k) for X ~ Binomial(n, p)."""
+    if k <= 0:
+        return 1.0
+    if k > n:
+        return 0.0
+    lp, lq = math.log(p), math.log1p(-p)
+    terms = [math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1) + i * lp + (n - i) * lq for i in range(k, n + 1)]
+    m = max(terms)
+    return min(1.0, math.exp(m) * sum(math.exp(x - m) for x in terms))
+
+
+def aim_shares(counts):
+    """{slot: share of that slot's crafts that were aimed at it} from one player's crafts of one tier
+    ({slot: n}). A slot is aimed at when random crafting would hardly ever give that many of it
+    (AIM_P); the slots that pass nothing tell how much of the rest was random: if they came out
+    at R times their random odds, R of all crafts were random and the aimed slots' surplus over
+    R * odds was aimed. So a pure aimer is 100% aimed, and a player who aims at helmets
+    a little on top of random crafting gets only that surplus."""
+    counts = {s: n for s, n in counts.items() if s in RANDOM_P and n > 0}
+    n = sum(counts.values())
+    if not n:
+        return {}
+    aimed = {s for s, k in counts.items() if _tail(k, n, RANDOM_P[s]) < AIM_P}
+    if not aimed:
+        return {}
+    rest_p = sum(p for s, p in RANDOM_P.items() if s not in aimed)
+    rest_q = sum(k for s, k in counts.items() if s not in aimed) / n
+    r = min(1.0, rest_q / rest_p) if rest_p else 0.0
+    out = {}
+    for s in aimed:
+        q = counts[s] / n
+        a = max(0.0, q - r * RANDOM_P[s])
+        if a > 0:
+            out[s] = a / q
+    return out
 
 
 def scrap_n(t):
@@ -165,6 +211,14 @@ def _day_market(agg):
     return {g: (v[1] / v[0] if v[0] else None) for g, v in agg["market"].items()}
 
 
+def _top_aim(shares, counts):
+    """[slot with the most aimed pieces, share of that slot's crafts aimed at it] or [None, 0]."""
+    if not shares:
+        return [None, 0]
+    slot = max(shares, key=lambda s: shares[s] * counts.get(s, 0))
+    return [slot, round(shares[slot], 2)]
+
+
 def score(days, now, since, n_days, seed=(), daily=None):
     """Each crafter's result, day by day: every gear sale uses up the steel and scrap that player
     had already bought, oldest first, at what they paid; what they had not bought (older stock,
@@ -176,15 +230,9 @@ def score(days, now, since, n_days, seed=(), daily=None):
     tot = _new()
     for _, agg in days:
         merge(tot, agg)
-    aimed_by = {}
+    aimed_by = {}                                                 # per player: {tier: {slot: aimed share}}
     for pid, r in tot["players"].items():
-        aimed = {}
-        for tier, slots in r[6].items():
-            n = sum(v[0] for v in slots.values())
-            slot, k = max(((s, v[0]) for s, v in slots.items()), key=lambda x: x[1])
-            if n >= AIM_MIN and k / n >= AIM_SHARE:
-                aimed[int(tier)] = slot
-        aimed_by[pid] = aimed
+        aimed_by[pid] = {int(tier): aim_shares({s: v[0] for s, v in slots.items()}) for tier, slots in r[6].items()}
     crafters = {pid for pid, r in tot["players"].items() if r[6]}
     lots = defaultdict(lambda: {"steel": [], "scraps": []})       # per player: [[qty, price], ...] oldest first
     by_day = defaultdict(dict)                                    # per player: {day: gear sold - its materials}
@@ -217,7 +265,7 @@ def score(days, now, since, n_days, seed=(), daily=None):
             for tier, slots in r[6].items():
                 t = int(tier)
                 for slot, (n, _) in slots.items():
-                    need_steel += n * steel_n(t) * (2 if aimed_by.get(pid, {}).get(t) == slot else 1)
+                    need_steel += n * steel_n(t) * (1 + aimed_by.get(pid, {}).get(t, {}).get(slot, 0.0))
                     need_scrap += n * scrap_n(t)
             if not (need_steel or need_scrap):
                 continue
@@ -240,7 +288,8 @@ def score(days, now, since, n_days, seed=(), daily=None):
         rev = sum(v[1] for slots in r[6].values() for v in slots.values())
         need, short = bought_short[pid]
         own_scrap = need > 0 and short > need * 0.5
-        tiers = [[int(t), sum(v[0] for v in slots.values()), aimed_by[pid].get(int(t))] for t, slots in sorted(r[6].items(), key=lambda kv: int(kv[0]))]
+        tiers = [[int(t), sum(v[0] for v in slots.values())] + _top_aim(aimed_by[pid].get(int(t), {}), {s: v[0] for s, v in slots.items()})
+                 for t, slots in sorted(r[6].items(), key=lambda kv: int(kv[0]))]
         left = sum(q for q, _ in lots[pid]["steel"])
         rows.append([pid, round(sq), round(sg / sq, 4) if sq else None, round(cq), round(cg / cq, 4) if cq else None,
                      1 if own_scrap else 0, pieces, tiers, round(rev), round(cost[pid]), round(rev - cost[pid]), round(left)])
@@ -251,7 +300,7 @@ def score(days, now, since, n_days, seed=(), daily=None):
     mk = _day_market(tot)
     return {"generated_at": now.isoformat(), "from": since.isoformat(), "window_days": n_days,
             "market": {"steel": mk["steel"] and round(mk["steel"], 5), "scraps": mk["scraps"] and round(mk["scraps"], 5)},
-            "rules": {"aim_share": AIM_SHARE, "aim_min": AIM_MIN, "min_tier": MIN_TIER, "costing": "oldest purchases first, day by day"},
+            "rules": {"aim_p": AIM_P, "min_tier": MIN_TIER, "costing": "oldest purchases first, day by day"},
             "columns": ["id", "steel_bought", "steel_price", "scrap_bought", "scrap_price", "own_scrap", "pieces", "tiers",
                         "revenue", "materials", "result", "steel_left"],
             "crafters": rows}
@@ -294,6 +343,33 @@ def _archived(archive_dir, first, before):
     return out
 
 
+def _rows(led, first, day1, tot, gear, now_hk, hours=None, held=None):
+    """One table row per player with tier 4+ crafts since hour `first` (see build's columns)."""
+    rows = []
+    for pid in sorted(set(led.made) | set(led.held)):
+        s7 = led.summary(pid, first, gear)
+        if not s7["crafted"]:
+            continue
+        if hours is not None:
+            hours[pid] = {h: v[2] - v[3] + v[5] - v[6] for h, v in led.made.get(pid, {}).items() if h >= first}
+        if held is not None:
+            s1 = led.summary(pid, day1, gear)
+            held[pid] = [s1["held_gain"], s7["held_gain"], s1["held"], s7["held"]]
+        r = tot["players"].get(pid) or [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, {}]
+        tiers, need_scrap = [], 0
+        for tier, slots in sorted(led.gear.get(pid, {}).items(), key=lambda kv: int(kv[0])):
+            n = sum(k for rows_ in slots.values() for h, k in rows_ if h >= first)
+            if n:
+                tiers.append([int(tier), n] + led._aimed(pid, int(tier), now_hk))
+                need_scrap += n * scrap_n(int(tier))
+        rev, mat = s7["revenue"] + s7["dis_value"], s7["cost"] + s7["dis_cost"]
+        rows.append([pid, round(r[0]), round(r[1] / r[0], 4) if r[0] else None, round(r[2]), round(r[3] / r[2], 4) if r[2] else None,
+                     1 if need_scrap and r[2] < need_scrap * 0.5 else 0, s7["sold"], tiers, round(rev), round(mat), round(rev - mat),
+                     round(sum(q for q, _, _ in led.lots.get(pid, {}).get("steel", []))),
+                     s7["crafted"], s7["dis"], s7["held"], round(s7["held_gain"]), s7["unvalued"]])
+    return rows
+
+
 def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=None, held=None, keep=None):
     """Last 7 days, by craft time: each crafter's tier 4+ pieces crafted in the window, what the
     ones they sold or dismantled returned against what they cost to make, and what the ones they
@@ -308,31 +384,11 @@ def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=Non
     for _, agg in from_payload(payload, since, hourly=True):
         merge(tot, agg)
     mk = _day_market(tot)
-    rows, now_hk = [], _hk(now)
-    for pid in sorted(set(led.made) | set(led.held)):
-        s7, s1 = led.summary(pid, first, gear), led.summary(pid, day1, gear)
-        if not s7["crafted"]:
-            continue
-        if hours is not None:
-            hours[pid] = {h: v[2] - v[3] + v[5] - v[6] for h, v in led.made.get(pid, {}).items() if h >= first}
-        if held is not None:
-            held[pid] = [s1["held_gain"], s7["held_gain"], s1["held"], s7["held"]]
-        r = tot["players"].get(pid) or [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, {}]
-        tiers, need_scrap = [], 0
-        for tier, slots in sorted(led.gear.get(pid, {}).items(), key=lambda kv: int(kv[0])):
-            n = sum(k for rows_ in slots.values() for h, k in rows_ if h >= first)
-            if n:
-                tiers.append([int(tier), n, led._aimed(pid, int(tier), now_hk)])
-                need_scrap += n * scrap_n(int(tier))
-        rev, mat = s7["revenue"] + s7["dis_value"], s7["cost"] + s7["dis_cost"]
-        rows.append([pid, round(r[0]), round(r[1] / r[0], 4) if r[0] else None, round(r[2]), round(r[3] / r[2], 4) if r[2] else None,
-                     1 if need_scrap and r[2] < need_scrap * 0.5 else 0, s7["sold"], tiers, round(rev), round(mat), round(rev - mat),
-                     round(sum(q for q, _, _ in led.lots.get(pid, {}).get("steel", []))),
-                     s7["crafted"], s7["dis"], s7["held"], round(s7["held_gain"]), s7["unvalued"]])
+    rows = _rows(led, first, day1, tot, gear, _hk(now), hours, held)
     rows.sort(key=lambda row: row[8], reverse=True)
     return {"generated_at": now.isoformat(), "from": since.isoformat(), "window_days": 7,
             "market": {"steel": mk["steel"] and round(mk["steel"], 5), "scraps": mk["scraps"] and round(mk["scraps"], 5)},
-            "rules": {"aim_share": AIM_SHARE, "aim_min": AIM_MIN, "min_tier": MIN_TIER,
+            "rules": {"aim_p": AIM_P, "min_tier": MIN_TIER,
                       "costing": "by craft time: each piece costed when crafted (own purchases oldest first, else market), "
                                  "sales matched to it by item and rolls; unsold valued at today's price for its rolls"},
             "columns": ["id", "steel_bought", "steel_price", "scrap_bought", "scrap_price", "own_scrap", "pieces", "tiers",
@@ -341,9 +397,11 @@ def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=Non
 
 
 # ---- The ledger ----------------------------------------------------------------------------
-LEDGER_V = 6                         # 3: by craft time, from the game's craft log; 4: pieces from cases and bought too; 5: newest first; 6: unrolled dismantles newest first too
+LEDGER_V = 7                         # 3: by craft time, from the game's craft log; 4: pieces from cases and bought too; 5: newest first; 6: unrolled dismantles newest first too; 7: aimed share, 30 days, crafts before rolls were logged
 LEDGER_LAG = timedelta(hours=2)      # an hour is final this long after it ends
-PIECE_DAYS = 8                       # pieces (and their results) kept this long after crafting
+PIECE_DAYS = 8                       # pieces held this long show on the Stash
+KEEP_DAYS = LONG_DAYS + 1            # pieces and their results kept this long, for the 30-day table
+NO_ROLL = "?"                        # a craft logged without its rolls (2-5 Dec 2026)
 AIM_DAYS = 30
 MAX_LOTS = 60                        # per player and good; the two oldest merge beyond it
 IDLE_DAYS = 45                       # a player whose newest lot is this old is dropped
@@ -406,16 +464,18 @@ class Ledger:
                 stock.pop(0)
         return spent + q * (fallback or 0.0), q
 
-    def _aimed(self, pid, tier, hk):
+    def _counts(self, pid, tier, hk):
+        """Their crafts of this tier by slot in the AIM_DAYS up to hk."""
         start = _hk(datetime.fromisoformat(hk + ":00:00+00:00") - timedelta(days=AIM_DAYS))
         counts = Counter()
         for slot, rows in self.gear.get(pid, {}).get(str(tier), {}).items():
-            counts[slot] = sum(n for h, n in rows if h > start)
-        n = sum(counts.values())
-        if n < AIM_MIN:
-            return None
-        slot, k = counts.most_common(1)[0]
-        return slot if k / n >= AIM_SHARE else None
+            counts[slot] = sum(n for h, n in rows if start < h <= hk)
+        return counts
+
+    def _aimed(self, pid, tier, hk):
+        """[slot they aim at most, share of its crafts aimed] or [None, 0] (for the tables)."""
+        counts = self._counts(pid, tier, hk)
+        return _top_aim(aim_shares(counts), counts)
 
     def _out(self, pid, code, roll, hk):
         """The newest piece they hold with this code and these rolls, by hk: (hour, cost, source).
@@ -488,9 +548,12 @@ class Ledger:
             for _, code, roll, n in crafts:
                 t, slot = craft_piece(code)
                 hist.setdefault(str(t), {}).setdefault(slot, []).append([hk, n])
+            shares = {}
             for _, code, roll, n in crafts:
                 t, slot = craft_piece(code)
-                steel = steel_n(t) * (2 if self._aimed(pid, t, hk) == slot else 1)
+                if t not in shares:
+                    shares[t] = aim_shares(self._counts(pid, t, hk))
+                steel = steel_n(t) * (1 + shares[t].get(slot, 0.0))
                 rows = self.held.setdefault(pid, {}).setdefault(f"{code}|{roll}", [])
                 for _ in range(n):
                     c1, _ = self._take(pid, "steel", steel, self.price["steel"])
@@ -505,7 +568,7 @@ class Ledger:
         for sale in agg.get("sales", []):
             seller, code, roll, price = sale[:4]
             buyer = sale[4] if len(sale) > 4 else None
-            got = self._out(seller, code, roll, hk)
+            got = self._out(seller, code, roll, hk) or self._out(seller, code, NO_ROLL, hk)
             if got and got[2] == "c":
                 m = self._made(seller, got[0]); m[1] += 1; m[2] += price; m[3] += got[1]
             if buyer and buyer != seller:
@@ -519,7 +582,7 @@ class Ledger:
                     continue
                 _, code, roll, n, scraps = e
                 for _ in range(n):
-                    got = self._out(pid, code, roll, hk)
+                    got = self._out(pid, code, roll, hk) or self._out(pid, code, NO_ROLL, hk)
                     if got and got[2] == "c":
                         m = self._made(pid, got[0]); m[4] += 1; m[5] += scraps / n * (self.price["scraps"] or 0.0); m[6] += got[1]
 
@@ -544,7 +607,7 @@ class Ledger:
         return s
 
     def prune(self, now):
-        keep, aim, idle = _hk(now - timedelta(days=PIECE_DAYS)), _hk(now - timedelta(days=AIM_DAYS + 1)), _hk(now - timedelta(days=IDLE_DAYS))
+        keep, aim, idle = _hk(now - timedelta(days=KEEP_DAYS)), _hk(now - timedelta(days=AIM_DAYS + 1)), _hk(now - timedelta(days=IDLE_DAYS))
         for pid in list(self.made):
             self.made[pid] = {h: [round(x, 4) for x in v] for h, v in self.made[pid].items() if h >= keep}
             if not self.made[pid]:
@@ -623,6 +686,13 @@ class Ledger:
                         for code, rolls in codes.items():
                             for roll, v in rolls.items():
                                 want[(hh, code, roll)] = v
+                    if kind == "c" and day < CRAFT_LOG_FROM:
+                        continue                                  # before it, crafting comes from gear sold
+                    if kind == "c":                               # crafts logged without their rolls (2-5 Dec)
+                        for code, n in (p.get("c") or {}).items():
+                            n -= sum((total.get(code) or {}).values())
+                            if n > 0 and craft_piece(code)[0]:
+                                want[("r", code, NO_ROLL)] = n
                     for code, rolls in total.items():
                         if not craft_piece(code)[0]:
                             continue
@@ -718,8 +788,8 @@ def _days(a, b):
 def ledger(archive_dir, payload, now, path=None):
     """The ledger as of now: final hours from the saved ledger (brought up to date and saved), the
     last two hours worked out on top of it and not saved. Without a saved ledger (the first run,
-    a new LEDGER_V, or a lost cache), the last 7 days are rebuilt from the archive, the 15 days
-    before them as starting stock. Without `path` nothing is kept."""
+    a new LEDGER_V, or a lost cache), the last 30 days (from CRAFT_LOG_FROM) are rebuilt from the
+    archive, the 15 days before them as starting stock. Without `path` nothing is kept."""
     path = Path(path) if path else None
     cutoff = _floor_hour(now) - LEDGER_LAG
     led = None
@@ -731,7 +801,7 @@ def ledger(archive_dir, payload, now, path=None):
         except (OSError, ValueError):
             led = None
     if led is None:
-        start = _floor_hour(now - WINDOW)
+        start = max(_floor_hour(now) - timedelta(days=LONG_DAYS), datetime.fromisoformat(CRAFT_LOG_FROM + "T00:00:00+00:00"))
         led = Ledger()
         seed = start - timedelta(days=SEED_DAYS)              # dismantles too, so pieces bought then
         led.read_crafts(archive_dir, _days(seed, start), drop_before=_hk(seed), kinds=("d", "x"))   # and gone go
@@ -808,17 +878,67 @@ def write_crafting_days(archive_dir, now, keep=LONG_DAYS + 17):
     return written
 
 
-def build_long(archive_dir, payload, now, days=LONG_DAYS, daily=None):
-    """The last `days` days: finished days from their archived totals, today from the caches,
-    and SEED_DAYS before them as starting stock."""
+def build_long(archive_dir, payload, now, led=None, gear=None, days=LONG_DAYS, daily=None):
+    """The last `days` days (today and the `days` whole days before it). From CRAFT_LOG_FROM by craft
+    time, from the ledger, as the 7-day table; the days before it (until they leave the window)
+    still from gear sold (score), in each row's "before_log" [revenue, materials, result, pieces]
+    and added into its totals. `daily`, when given, gets each crafter's result by day: by craft
+    day from the log, by day sold before it."""
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     since = midnight - timedelta(days=days)
     window = _archived(archive_dir, since.date().isoformat(), midnight.date().isoformat())
     last = window[-1][0] if window else None
     after = datetime.fromisoformat(last + "T00:00:00+00:00") + timedelta(days=1) if last else since
     window += [d for d in from_payload(payload, after) if d[0] > (last or "")]
-    seed = _archived(archive_dir, (since - timedelta(days=SEED_DAYS)).date().isoformat(), since.date().isoformat())
-    return score(window, now, since, days, seed, daily)
+    tot = _new()
+    for _, agg in window:
+        merge(tot, agg)
+    mk = _day_market(tot)
+    first = max(_hk(since), CRAFT_LOG_FROM + "T00")
+    rows = _rows(led, first, first, tot, gear, _hk(now)) if led else []
+    early_daily, early = {}, {}
+    pre = [d for d in window if d[0] < CRAFT_LOG_FROM]
+    if pre:
+        seed = _archived(archive_dir, (since - timedelta(days=SEED_DAYS)).date().isoformat(), since.date().isoformat())
+        old = score(pre, now, since, len(pre), seed, early_daily)
+        c = {k: i for i, k in enumerate(old["columns"])}
+        early = {r[0]: r for r in old["crafters"]}
+    by = {r[0]: r for r in rows}
+    for pid, e in early.items():
+        row = by.get(pid)
+        if row is None:
+            r = tot["players"].get(pid) or [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, {}]
+            row = [pid, round(r[0]), round(r[1] / r[0], 4) if r[0] else None, round(r[2]), round(r[3] / r[2], 4) if r[2] else None,
+                   e[c["own_scrap"]], 0, [], 0, 0, 0, round(sum(q for q, _, _ in led.lots.get(pid, {}).get("steel", []))) if led else e[c["steel_left"]],
+                   0, 0, 0, 0, 0]
+            by[pid] = row; rows.append(row)
+        rev, mat, res, n = e[c["revenue"]], e[c["materials"]], e[c["result"]], e[c["pieces"]]
+        row[6] += n; row[8] += rev; row[9] += mat; row[10] += res
+        if not row[7]:
+            row[7] = e[c["tiers"]]
+        row.append([rev, mat, res, n])
+    for row in rows:
+        if len(row) < 18:
+            row.append(None)
+    rows.sort(key=lambda row: row[8], reverse=True)
+    if daily is not None:
+        for row in rows:
+            pid, per = row[0], {}
+            for h, v in (led.made.get(pid, {}) if led else {}).items():
+                if h >= first:
+                    per[h[:10]] = per.get(h[:10], 0.0) + v[2] - v[3] + v[5] - v[6]
+            for d, v in early_daily.get(pid, {}).items():
+                per[d] = per.get(d, 0.0) + v
+            daily[pid] = per
+    return {"generated_at": now.isoformat(), "from": since.isoformat(), "window_days": days, "craft_log_from": CRAFT_LOG_FROM,
+            "market": {"steel": mk["steel"] and round(mk["steel"], 5), "scraps": mk["scraps"] and round(mk["scraps"], 5)},
+            "rules": {"aim_p": AIM_P, "min_tier": MIN_TIER,
+                      "costing": "from craft_log_from by craft time, as crafters.json; the days before it from gear sold "
+                                 "(each sale costed as crafted, oldest purchases first), in before_log"},
+            "columns": ["id", "steel_bought", "steel_price", "scrap_bought", "scrap_price", "own_scrap", "pieces", "tiers",
+                        "revenue", "materials", "result", "steel_left", "crafted", "dismantled", "held", "held_gain", "held_unvalued",
+                        "before_log"],
+            "crafters": rows}
 
 
 # ---- Still held: each player's tier 4+ pieces, for the suite's "Still yours" ------------------
@@ -867,6 +987,8 @@ def holdings(led, gear, sells, now):
         rows = []
         for key, pieces in keys.items():
             code, roll = key.split("|", 1)
+            if roll == NO_ROLL:
+                continue                                          # rolls unknown: not on the Stash
             by = {}
             for row in pieces:
                 if row[0] < keep:
@@ -915,5 +1037,6 @@ def write_crafters(public_dir, payload, now, archive_dir=None, daily=None, hours
     if archive_dir is None:
         return files
     write_crafting_days(archive_dir, now)
-    (Path(public_dir) / "crafters30.json").write_text(json.dumps(build_long(archive_dir, payload, now, daily=daily), separators=(",", ":")), encoding="utf-8")
+    (Path(public_dir) / "crafters30.json").write_text(json.dumps(build_long(archive_dir, payload, now, keep["ledger"], gear, daily=daily),
+                                                                 separators=(",", ":")), encoding="utf-8")
     return files + 1

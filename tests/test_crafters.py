@@ -127,8 +127,34 @@ class CraftTime(unittest.TestCase):
             w.craft('boots5', {'armor': 4}, 8, n=30)
             w.gear.append(sale('boots5', {'armor': 4}, 200.0, 5))
             ann = w.run()[0]['ann']
-            self.assertEqual(ann['tiers'], [[5, 30, 'boots']])
+            self.assertEqual(ann['tiers'], [[5, 30, 'boots', 1.0]])
             self.assertEqual(ann['materials'], round(486 * 0.25 + 32 * 2.0))
+
+    def test_a_craft_logged_without_rolls_matches_a_sale_of_that_item(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World(d)
+            w.steel.append(buy('steel', 16, 2.0, 140)); w.scraps.append(buy('scraps', 486, 0.25, 140))
+            w.craft('boots5', {'armor': 4}, 124)                            # 3 Dec: the log had no rolls yet
+            day = w.days['2026-12-03']
+            for p in day['players'].values():
+                p.pop('cr', None); p.pop('ch', None)
+            w.gear.append(sale('boots5', {'armor': 4}, 200.0, 5))
+            ann = w.run()[0]['ann']
+            self.assertEqual((ann['crafted'], ann['pieces'], ann['held'], ann['result']), (1, 1, 0, round(200 - COST)))
+
+
+class AimedShare(unittest.TestCase):
+    def test_a_slot_is_aimed_only_when_random_crafting_would_hardly_give_it(self):
+        self.assertEqual(crafters.aim_shares({'helmet': 20}), {'helmet': 1.0})
+        self.assertEqual(crafters.aim_shares({'weapon': 30, 'helmet': 14, 'chest': 14, 'boots': 14, 'gloves': 14, 'pants': 14}), {})
+        self.assertEqual(crafters.aim_shares({'helmet': 2}), {})            # 2 of 2 happens 2% of the time
+        self.assertEqual(crafters.aim_shares({'helmet': 3}), {'helmet': 1.0})
+
+    def test_aiming_on_top_of_random_crafts_counts_only_the_surplus(self):
+        # 100 crafts: the five other slots came out at 40/70 of their odds, so 40% were random
+        got = crafters.aim_shares({'helmet': 60, 'weapon': 15, 'chest': 5, 'boots': 7, 'gloves': 6, 'pants': 7})
+        self.assertEqual(list(got), ['helmet'])
+        self.assertAlmostEqual(got['helmet'], (0.60 - 40 / 86 * 0.14) / 0.60, places=6)
 
     def test_the_ledger_carries_on_from_where_it_was(self):
         with tempfile.TemporaryDirectory() as d:
@@ -245,7 +271,7 @@ class StillHeld(unittest.TestCase):
 
 
 class CraftersOverTime(unittest.TestCase):
-    """The 30-day table, from gear sold."""
+    """The 30-day table: from the craft log once it starts, from gear sold before it."""
 
     def test_thirty_days_from_archived_days(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -263,7 +289,23 @@ class CraftersOverTime(unittest.TestCase):
             ann = {r[0]: dict(zip(body['columns'], r)) for r in body['crafters']}['ann']
             self.assertEqual(ann['pieces'], 2)
             self.assertEqual(ann['materials'], round(2 * 486 * 0.25 + 16 * 1.0 + 16 * 2.0))
+            self.assertEqual(ann['before_log'], [400, ann['materials'], 400 - ann['materials'], 2])
             self.assertEqual(body['window_days'], 30)
+
+    def test_from_the_craft_log_on_by_craft_time(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World(d)
+            w.steel.append(buy('steel', 32, 2.0, 50)); w.scraps.append(buy('scraps', 972, 0.25, 50))
+            w.craft('boots5', {'armor': 4}, 48); w.craft('boots5', {'armor': 5}, 48)
+            w.gear.append(sale('boots5', {'armor': 4}, 200.0, 5))
+            w.run()
+            led = crafters.ledger(w.arch, w.payload(), NOW, w.arch / 'ledger.json')
+            daily = {}
+            body = crafters.build_long(w.arch, w.payload(), NOW, led, {}, daily=daily)
+            ann = {r[0]: dict(zip(body['columns'], r)) for r in body['crafters']}['ann']
+            self.assertEqual((ann['crafted'], ann['pieces'], ann['held'], ann['result'], ann['before_log']), (2, 1, 1, round(200 - COST), None))
+            self.assertEqual({k: round(v) for k, v in daily['ann'].items()}, {'2026-12-06': round(200 - COST)})
+            self.assertEqual(body['craft_log_from'], crafters.CRAFT_LOG_FROM)
 
 
 
