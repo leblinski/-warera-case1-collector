@@ -235,6 +235,53 @@ class Backfill(unittest.TestCase):
         self.assertFalse([q for q in calls[n:] if q.get('userId')])  # never again
 
 
+class FillGaps(unittest.TestCase):
+    """A run that runs out of time reads on later from where it stopped, counting nothing twice."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.arch = Path(self.tmp.name) / 'a'
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def dis(self, i, m):
+        return tx(i, 'dismantleItem', 'boots5', f'2026-12-02T11:{m:02d}:00.000Z', pid=f'p{i}', scraps=6)
+
+    def test_a_short_run_is_read_on_later_and_nothing_counts_twice(self):
+        feed = Feed({'dismantleItem': [self.dis(1, 1)]})
+        cases.collect(feed, self.arch, NOW)                      # cold start: marker at 11:01
+        new = [self.dis(i, i) for i in range(30, 1, -1)]          # 29 rows, 11:30 down to 11:02
+        feed.streams['dismantleItem'] = new + feed.streams['dismantleItem']
+        old = cases.PAGES.get('dis')
+        cases.PAGES['dis'] = 3                                    # 6 rows a run
+        try:
+            state, read = cases.collect(feed, self.arch, NOW)
+            self.assertEqual(read['dis'], 6)
+            self.assertEqual(len(state['open']), 1)
+            self.assertEqual(read['filled']['dis'], 6)           # this run reads on with what is left
+            # newer rows arrive, pushing the game's offset cursor back: nothing is read twice
+            feed.streams['dismantleItem'] = [self.dis(i, i) for i in range(40, 35, -1)] + feed.streams['dismantleItem']
+            for _ in range(4):
+                state, read = cases.collect(feed, self.arch, NOW)
+        finally:
+            cases.PAGES['dis'] = old
+        self.assertEqual(state['open'], [])
+        self.assertEqual(state['gaps'], [])
+        with __import__('gzip').open(self.arch / 'cases' / '2026-12-02.json.gz', 'rt') as f:
+            day = json.load(f)
+        self.assertEqual(day['dis']['boots5'][0], 1 + 29 + 5)
+        self.assertEqual(sorted(day['players']), sorted(f'p{i}' for i in [1] + list(range(2, 31)) + list(range(36, 41))))
+        self.assertTrue(all(sum(p['d'].values()) == 1 for p in day['players'].values()))
+
+    def test_a_stretch_left_unread_for_hours_becomes_a_gap(self):
+        st = {'streams': {}, 'gaps': [], 'open': [{'stream': 'dis', 'stop': {'at': '2026-12-02T03:00:00.000Z', 'ids': []},
+                                                    'from': {'at': '2026-12-02T03:10:00.000Z', 'ids': []}, 'cursor': '4',
+                                                    'opened': '2026-12-02T04:00:00+00:00'}]}
+        got = cases.fill_gaps(lambda *a: {'items': []}, st, 0, lambda n, r: None, NOW)   # out of time
+        self.assertEqual(st['open'], [])
+        self.assertEqual(st['gaps'], [['dis', '2026-12-02T03:00:00.000Z', '2026-12-02T03:10:00.000Z']])
+
+
 class LogGaps(unittest.TestCase):
     def test_only_recent_gaps_go_out(self):
         from datetime import datetime, timezone
