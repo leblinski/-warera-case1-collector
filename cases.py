@@ -51,6 +51,7 @@ import json
 import re
 import time
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -64,7 +65,8 @@ STREAMS = (("case2", {"transactionType": "openCase", "itemCode": "case2"}),
            ("loot", {"transactionType": "battleLoot"}),
            ("case1", {"transactionType": "openCase", "itemCode": "case1"}),
            ("dis", {"transactionType": "dismantleItem"}))
-PAGES = {"loot": 60, "case1": 150, "dis": 150}   # per stream, where not MAX_PAGES
+PAGES = {"loot": 60, "case1": 200, "dis": 200}   # per stream, where not MAX_PAGES
+PARALLEL = ("case1", "dis")                      # read side by side
 LIMIT = 100
 MAX_PAGES = 60            # per stream per run; ~6,000 rows, an hour of dismantles
 FIRST_PAGES = 5           # a cold start reads only the last few minutes rather than backfill
@@ -322,15 +324,28 @@ def collect(call, archive_dir, now, budget=BUDGET_SECONDS, payload=None):
     days, read = {}, {}
     book = price_book(payload)
     now_price = {c: ((payload or {}).get("commodities", {}).get(c, {}) or {}).get("price") for c in CASES}
-    for name, params in STREAMS:
+    # Read first, fold after: the two big streams are read side by side (a page takes the game
+    # about 2 s to answer and requests are spaced 0.5 s apart, so one alone leaves it idle).
+    got = {}
+
+    def one(name, params):
         last = state["streams"].get(name)
         try:
-            rows, marker, complete = read_stream(call, params, last, deadline, PAGES.get(name, MAX_PAGES))
-            if name == "craft" and rows:
-                print(f"Craft rows carry: {craft_shape(rows)}", flush=True)
+            got[name] = (last,) + read_stream(call, params, last, deadline, PAGES.get(name, MAX_PAGES))
         except Exception as exc:  # a stream the game will not serve this run: try next run
-            read[name] = f"error: {exc}"[:120]
+            got[name] = exc
+    for name, params in STREAMS:
+        if name not in PARALLEL:
+            one(name, params)
+    with ThreadPoolExecutor(max_workers=len(PARALLEL)) as pool:
+        for name, params in STREAMS:
+            if name in PARALLEL:
+                pool.submit(one, name, params)
+    for name, _ in STREAMS:
+        if isinstance(got.get(name), Exception):
+            read[name] = f"error: {got[name]}"[:120]
             continue
+        last, rows, marker, complete = got[name]
         for raw in rows:
             day = raw["createdAt"][:10]
             body = days.get(day) or days.setdefault(day, _load_day(store, day))
