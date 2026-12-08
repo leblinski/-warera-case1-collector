@@ -451,10 +451,11 @@ class Ledger:
         self.held = st.get("held", {})
         self.made = st.get("made", {})
         self.seen = st.get("seen", {})
+        self.orphan = st.get("orphan", {})   # {pid: {"code|rolls": [hour, ...]}}: sold or dismantled, held by nothing
 
     def state(self):
         return {"v": LEDGER_V, "watermark": self.watermark, "price": self.price, "lots": self.lots, "gear": self.gear,
-                "pending": self.pending, "held": self.held, "made": self.made, "seen": self.seen}
+                "pending": self.pending, "held": self.held, "made": self.made, "seen": self.seen, "orphan": self.orphan}
 
     def _take(self, pid, good, qty, fallback):
         spent, q = 0.0, qty
@@ -511,6 +512,13 @@ class Ledger:
             rows.pop(best[1])
             if not rows:
                 del self.held[pid][best[0]]
+
+    def _orphan(self, pid, code, roll, hk):
+        """A sale or dismantle that took no piece: one the collector never saw them get (from a stretch
+        of the game's log it could not read, or older than it keeps). The Stash cancels against
+        these the pieces it fills in from the player's own log."""
+        if roll != NO_ROLL:
+            self.orphan.setdefault(pid, {}).setdefault(f"{code}|{roll}", []).append(hk)
 
     def _in(self, pid, code, roll, hk, cost, src):
         rows = self.held.setdefault(pid, {}).setdefault(f"{code}|{roll}", [])
@@ -570,6 +578,8 @@ class Ledger:
             seller, code, roll, price = sale[:4]
             buyer = sale[4] if len(sale) > 4 else None
             got = self._out(seller, code, roll, hk) or self._out(seller, code, NO_ROLL, hk)
+            if not got:
+                self._orphan(seller, code, roll, hk)
             if got and got[2] == "c":
                 m = self._made(seller, got[0]); m[1] += 1; m[2] += price; m[3] += got[1]
             if buyer and buyer != seller:
@@ -584,6 +594,8 @@ class Ledger:
                 _, code, roll, n, scraps = e
                 for _ in range(n):
                     got = self._out(pid, code, roll, hk) or self._out(pid, code, NO_ROLL, hk)
+                    if not got:
+                        self._orphan(pid, code, roll, hk)
                     if got and got[2] == "c":
                         m = self._made(pid, got[0]); m[4] += 1; m[5] += scraps / n * (self.price["scraps"] or 0.0); m[6] += got[1]
 
@@ -622,6 +634,16 @@ class Ledger:
                     del self.held[pid][key]
             if not self.held[pid]:
                 del self.held[pid]
+        gone = _hk(now - timedelta(days=PIECE_DAYS + 1))
+        for pid in list(self.orphan):
+            for key in list(self.orphan[pid]):
+                rows = [h for h in self.orphan[pid][key] if h >= gone]
+                if rows:
+                    self.orphan[pid][key] = rows
+                else:
+                    del self.orphan[pid][key]
+            if not self.orphan[pid]:
+                del self.orphan[pid]
         for pid in list(self.gear):
             for tier in list(self.gear[pid]):
                 for slot in list(self.gear[pid][tier]):
@@ -978,7 +1000,8 @@ def holdings(led, gear, sells, now):
     a row being [code, rolls, source (c crafted, k case, b bought, l battle loot), pieces, oldest hour, newest hour,
     cost of them all, [[hour, cost] of each piece, oldest first]] (each, so a page can leave out pieces its
     player marked gone and still show newer ones). Price: the gear valuation's for those rolls, else the item's level (by level 1);
-    sells in: seconds, the rolls' own median or the item's, null if unknown."""
+    sells in: seconds, the rolls' own median or the item's, null if unknown. And "orphans": {pid: {"code|rolls":
+    [hour, ...]}}, their sales and dismantles in those days that took no piece they were seen to get."""
     out = {c: {"players": {}, "px": {}} for c in HELD_SHARDS}
     keep = _hk(now - timedelta(days=PIECE_DAYS))
     for pid, keys in led.held.items():
@@ -1010,6 +1033,14 @@ def holdings(led, gear, sells, now):
         if rows:
             rows.sort(key=lambda x: (x[0], x[1], x[2]))
             shard["players"][pid] = rows
+    for pid, keys in led.orphan.items():
+        shard = out.get(pid[-2:].lower())
+        if shard is None:
+            continue
+        got = {k: sorted(h for h in hs if h >= keep) for k, hs in keys.items()}
+        got = {k: v for k, v in got.items() if v}
+        if got:
+            shard.setdefault("orphans", {})[pid] = got
     return out
 
 

@@ -270,6 +270,20 @@ class StillHeld(unittest.TestCase):
             self.assertEqual(zero['px']['gloves4|dodge=2'], [40.0, 1, 2 * 3600])   # by level; the item's time, too few of its own
             self.assertEqual(json.loads((pub / 'held' / '00.json').read_text())['players'], {})
 
+    def test_a_sale_of_a_piece_never_seen_got_is_kept_for_the_stash(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World(d)
+            w.case('boots5', {'armor': 4}, 9, 'a1', 30.0)
+            w.gear.append(sale('boots5', {'armor': 4}, 200.0, 6, who='a1'))     # takes the case piece
+            w.gear.append(sale('gloves5', {'dodge': 7}, 90.0, 4, who='a1'))     # got where the collector could not see
+            w.run()
+            pub = Path(d) / 'public'
+            led = crafters.ledger(w.arch, w.payload(), NOW, w.arch / 'ledger.json')
+            crafters.write_held(pub, led, {}, w.payload(), NOW)
+            one = json.loads((pub / 'held' / 'a1.json').read_text())
+            self.assertEqual(one['orphans'], {'a1': {'gloves5|dodge=7': [crafters._hk(NOW - timedelta(hours=4))]}})
+            self.assertNotIn('a1', one['players'])
+
 
 class CraftersOverTime(unittest.TestCase):
     """The 30-day table: from the craft log once it starts, from gear sold before it."""
