@@ -85,6 +85,7 @@ class CraftTime(unittest.TestCase):
             rows, hours, held = w.run(values={'boots5': {'rolls': {'armor=4': {'price': 250.0}}}})
             ann = rows['ann']
             self.assertEqual((ann['crafted'], ann['pieces'], ann['held'], ann['held_gain']), (2, 1, 1, round(250 - COST)))
+            self.assertEqual(ann['held_cost'], round(COST))
             self.assertEqual(ann['result'], round(200 - COST))
             self.assertEqual([round(x) for x in held['ann']], [round(250 - COST)] * 2 + [1, 1])
             top = pnl.build(NOW, [], [], hours, held)['players']['ann']
