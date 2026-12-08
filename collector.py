@@ -2088,13 +2088,13 @@ SUPPLY_COMPONENT = "Economy/Companies"
 
 
 def fetch_supply(timeout=20.0):
-    """How many companies make each good, read from SPYWarera rather than counted.
+    """How many companies make each good, read from a published census rather than counted.
 
     Counting it ourselves is closed off and not by a little. company.getCompanies takes no
     filter and answers ten bare ids a page; the two counting procedures refuse this key
     outright; and an id says nothing about what it produces, so the real cost is one read
     per company. A sample of a thousand took eight and a half minutes and bought an
-    estimate. SPYWarera publishes the census - a hundred and five thousand producing
+    estimate. The census is published elsewhere - a hundred and five thousand producing
     companies, thirty days of history per good - and it does it in one request of seven
     kilobytes, from the same public API we would have been calling.
 
@@ -2112,7 +2112,7 @@ def fetch_supply(timeout=20.0):
         headers = {"Accept": "application/json", "X-Inertia": "true",
                    "X-Inertia-Partial-Component": SUPPLY_COMPONENT,
                    "X-Inertia-Partial-Data": "rows,trend",
-                   "User-Agent": "warera-case1-collector/1.0 (once per run; data credited to spywarera.com)"}
+                   "User-Agent": "warera-case1-collector/1.0 (once per run)"}
         if version:
             headers["X-Inertia-Version"] = version
         request = Request(SUPPLY_URL, headers=headers)
@@ -2164,8 +2164,6 @@ def fetch_supply(timeout=20.0):
             g.pop("history", None)
         return {"schema_version": SCHEMA_VERSION,
                 "fetched_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-                "source": {"name": "SPYWarera", "url": SUPPLY_URL,
-                           "note": "Company counts are SPYWarera's work, read once per run and credited."},
                 "producing_total": total,
                 "whole_economy": whole,
                 "goods": goods}
