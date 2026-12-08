@@ -1503,31 +1503,43 @@ if __name__ == '__main__':
 
 class SupplyWeek(unittest.TestCase):
     """A good's supply over the last week, from the points kept a day apart."""
-    def test_change_from_the_point_a_week_back(self):
+    def test_change_over_the_last_finished_week(self):
         from datetime import date
         s = [{"day": "2026-12-01", "producing": 100, "units": None},
              {"day": "2026-12-02", "producing": 110, "units": 1000.0},
-             {"day": "2026-12-09", "producing": 121, "units": 900.0}]
-        w = c.supply_week(s, date(2026, 12, 9))
-        self.assertEqual(w, {"from": "2026-12-02", "producing_pct": 10.0, "units_pct": -10.0})
+             {"day": "2026-12-09", "producing": 121, "units": 900.0},
+             {"day": "2026-12-10", "producing": 5, "units": 5.0}]          # today: still being read
+        w = c.supply_week(s, date(2026, 12, 10))
+        self.assertEqual(w, {"from": "2026-12-02", "to": "2026-12-09", "producing_pct": 10.0, "units_pct": -10.0})
 
     def test_nothing_until_a_week_is_kept(self):
         from datetime import date
         s = [{"day": "2026-12-05", "producing": 100}, {"day": "2026-12-09", "producing": 90}]
-        self.assertIsNone(c.supply_week(s, date(2026, 12, 9)))
+        self.assertIsNone(c.supply_week(s, date(2026, 12, 10)))
+        self.assertIsNone(c.supply_week([{"day": "2026-12-10", "producing": 90}], date(2026, 12, 10)))
         old = [{"day": "2026-12-01", "producing": 100}, {"day": "2026-12-09", "producing": 90}]
-        self.assertEqual(c.supply_week(old, date(2026, 12, 9)), {"from": "2026-12-01", "producing_pct": -10.0, "units_pct": None})
+        self.assertEqual(c.supply_week(old, date(2026, 12, 10)), {"from": "2026-12-01", "to": "2026-12-09", "producing_pct": -10.0, "units_pct": None})
+
+    def test_a_day_is_the_average_of_its_readings(self):
+        p = c.day_point(None, "2026-12-09", 100, None)
+        self.assertEqual(p, {"day": "2026-12-09", "producing": 100, "n": 1, "units": None, "nu": 0})
+        p = c.day_point(p, "2026-12-09", 90, 400.0)
+        p = c.day_point(p, "2026-12-09", 80, 200.0)
+        self.assertEqual(p, {"day": "2026-12-09", "producing": 90.0, "n": 3, "units": 300.0, "nu": 2})
+        old = c.day_point({"day": "2026-12-08", "producing": 30, "units": 10.0}, "2026-12-08", 10, 30.0)   # kept before averaging: one reading
+        self.assertEqual(old, {"day": "2026-12-08", "producing": 20.0, "n": 2, "units": 20.0, "nu": 2})
 
     def test_the_market_side_of_a_week(self):
         import tempfile
         from datetime import datetime, timezone
         now = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
-        e = now.timestamp()
+        e = datetime(2026, 12, 9, tzinfo=timezone.utc).timestamp()     # today's midnight
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "candles").mkdir()
-            bars = [[e - 3600, 0, 0, 0, 0, 10, 22.0, 1],               # today: 2.2 each
-                    [e - 7 * 86400 - 3600, 0, 0, 0, 0, 10, 20.0, 1],   # a week ago: 2.0
-                    [e - 3 * 86400, 0, 0, 0, 0, 50, 100.0, 1]]
+            bars = [[e - 3600, 0, 0, 0, 0, 10, 22.0, 1],               # yesterday: 2.2 each
+                    [e - 7 * 86400 - 3600, 0, 0, 0, 0, 10, 20.0, 1],   # the day a week before: 2.0
+                    [e - 3 * 86400, 0, 0, 0, 0, 50, 100.0, 1],
+                    [e + 3600, 0, 0, 0, 0, 99, 999.0, 1]]               # today, unfinished: left out
             (Path(d) / "candles" / "steel.json").write_text(json.dumps(
                 {"columns": ["t", "open", "high", "low", "close", "quantity", "gold", "trades"], "bars": bars}))
             self.assertEqual(c.supply_market(d, "steel", now), {"market_units_day": round(60 / 7, 1), "price_pct": 10.0})
