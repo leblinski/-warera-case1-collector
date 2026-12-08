@@ -235,6 +235,18 @@ class Backfill(unittest.TestCase):
         self.assertFalse([q for q in calls[n:] if q.get('userId')])  # never again
 
 
+class LogGaps(unittest.TestCase):
+    def test_only_recent_gaps_go_out(self):
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 8, 18, tzinfo=timezone.utc)
+        st = {"since": "2026-11-30T00:00:00+00:00", "checked_at": now.isoformat(),
+              "gaps": [["dis", "2026-10-01T00:00:00.000Z", "2026-10-01T01:00:00.000Z"],
+                       ["case1", "2026-12-07T10:00:00.000Z", "2026-12-07T10:20:00.000Z"]]}
+        out = cases.log_gaps(st, now)
+        self.assertEqual(out["gaps"], [["case1", "2026-12-07T10:00:00.000Z", "2026-12-07T10:20:00.000Z"]])
+        self.assertEqual(out["columns"], ["stream", "from", "to"])
+
+
 class SupplyReads(unittest.TestCase):
     def test_small_streams_are_read_before_the_big_ones(self):
         names = [n for n, _ in cases.STREAMS]

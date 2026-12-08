@@ -672,4 +672,18 @@ def write_cases(call, public_dir, archive_dir, payload, now, gear=None, budget=N
     print(f"Cases, dismantles, crafts and battle loot read: {read}", flush=True)
     Path(public_dir).mkdir(parents=True, exist_ok=True)
     (Path(public_dir) / "cases.json").write_text(json.dumps(body, separators=(",", ":")), encoding="utf-8")
-    return 1
+    (Path(public_dir) / "log_gaps.json").write_text(json.dumps(log_gaps(state, now), separators=(",", ":")), encoding="utf-8")
+    return 2
+
+
+GAP_DAYS = 31
+
+
+def log_gaps(state, now):
+    """The stretches of the game's logs a run could not read back to the last one (see collect),
+    from the last GAP_DAYS, small enough for any page: the Stash uses it to say when a Deep
+    search is worth running. Each gap is [stream, newest read before it, oldest read after it]."""
+    first = (now - timedelta(days=GAP_DAYS)).isoformat()
+    gaps = [g for g in state.get("gaps", []) if len(g) >= 3 and g[2] and g[2] >= first]
+    return {"generated_at": now.isoformat(), "since": state.get("since"), "checked_at": state.get("checked_at"),
+            "columns": ["stream", "from", "to"], "gaps": gaps}
