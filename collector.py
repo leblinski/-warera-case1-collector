@@ -2423,8 +2423,11 @@ def main(argv=None):
         except Exception as exc:
             print(f"Daily profit skipped: {exc}", flush=True)
         try:  # case openings, dismantles and crafts since the last run
+            # up to five minutes, leaving two for what comes after
+            spare = (client.deadline - time.monotonic() - 120) if getattr(client, "deadline", None) is not None else None
             files += cases.write_cases(lambda proc, params: client.call(proc, params, attempts=1),
-                                       args.public_dir, args.archive_dir, output, when)
+                                       args.public_dir, args.archive_dir, output, when,
+                                       budget=max(60, min(300, spare)) if spare is not None else None)
         except Exception as exc:
             print(f"Cases skipped: {exc}", flush=True)
         try:  # how resting orders fare by good (price reaching them, others stepping in front), daily

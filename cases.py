@@ -50,23 +50,25 @@ import gzip
 import json
 import re
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from crafters import craft_piece
 
 CASES = ("case1", "case2")
-STREAMS = (("case1", {"transactionType": "openCase", "itemCode": "case1"}),
-           ("case2", {"transactionType": "openCase", "itemCode": "case2"}),
-           ("dis", {"transactionType": "dismantleItem"}),
+# The small streams first, so the two big ones (Case I openings, dismantles) cannot leave them
+# without time; those two read the most pages, as between runs they often pass 6,000 rows.
+STREAMS = (("case2", {"transactionType": "openCase", "itemCode": "case2"}),
            ("craft", {"transactionType": "craftItem"}),
-           ("loot", {"transactionType": "battleLoot"}))
-PAGES = {"loot": 30}      # per stream, where not MAX_PAGES: battle loot's volume is not known yet
+           ("loot", {"transactionType": "battleLoot"}),
+           ("case1", {"transactionType": "openCase", "itemCode": "case1"}),
+           ("dis", {"transactionType": "dismantleItem"}))
+PAGES = {"loot": 60, "case1": 150, "dis": 150}   # per stream, where not MAX_PAGES
 LIMIT = 100
 MAX_PAGES = 60            # per stream per run; ~6,000 rows, an hour of dismantles
 FIRST_PAGES = 5           # a cold start reads only the last few minutes rather than backfill
-BUDGET_SECONDS = 150
+BUDGET_SECONDS = 150      # unless the caller gives more (collector.py gives what the run can spare)
 WINDOWS = (7, 30)
 WEAPON = {"knife": 1, "gun": 2, "rifle": 3, "sniper": 4, "tank": 5, "jet": 6}
 STEEL = lambda t: 2 ** (t - 1)
@@ -242,6 +244,22 @@ def _fold_loot(day, raw, code, pid):
         a[0] += 1
 
 
+def craft_shape(rows):
+    """What craft rows carry beyond the piece: their top-level fields, and by tier the itemCode,
+    quantity and money seen - to tell an aimed craft (twice the steel) from a random one."""
+    keys, by = Counter(), defaultdict(Counter)
+    for raw in rows:
+        keys.update(k for k in raw if k not in ("_id", "id", "buyerId", "sellerId", "createdAt", "updatedAt"))
+        t = tier_of((raw.get("item") or {}).get("code"))
+        by[t][(raw.get("itemCode"), raw.get("quantity"), raw.get("money"))] += 1
+    return {"fields": dict(keys), "by_tier": {t: dict(c.most_common(6)) for t, c in sorted(by.items(), key=lambda kv: str(kv[0]))}}
+
+
+def tier_of(code):
+    m = re.search(r"(\d)$", code or "")
+    return int(m.group(1)) if m else {"knife": 1, "gun": 2, "rifle": 3, "sniper": 4, "tank": 5, "jet": 6}.get(code)
+
+
 def read_stream(call, params, last, deadline, max_pages=MAX_PAGES):
     """Rows newer than `last` ({"at": iso, "ids": [...]}), newest first, and the new marker.
 
@@ -308,6 +326,8 @@ def collect(call, archive_dir, now, budget=BUDGET_SECONDS, payload=None):
         last = state["streams"].get(name)
         try:
             rows, marker, complete = read_stream(call, params, last, deadline, PAGES.get(name, MAX_PAGES))
+            if name == "craft" and rows:
+                print(f"Craft rows carry: {craft_shape(rows)}", flush=True)
         except Exception as exc:  # a stream the game will not serve this run: try next run
             read[name] = f"error: {exc}"[:120]
             continue
@@ -625,8 +645,8 @@ def build(archive_dir, payload, gear, now):
     return out
 
 
-def write_cases(call, public_dir, archive_dir, payload, now, gear=None):
-    state, read = collect(call, archive_dir, now, payload=payload)
+def write_cases(call, public_dir, archive_dir, payload, now, gear=None, budget=None):
+    state, read = collect(call, archive_dir, now, budget=budget or BUDGET_SECONDS, payload=payload)
     if gear is None:
         try:
             gear = json.loads((Path(public_dir) / "gear.json").read_text(encoding="utf-8")).get("items") or {}

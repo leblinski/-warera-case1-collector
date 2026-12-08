@@ -233,3 +233,20 @@ class Backfill(unittest.TestCase):
         n = len(calls)
         cases.collect(game, self.arch, NOW, payload=pay)
         self.assertFalse([q for q in calls[n:] if q.get('userId')])  # never again
+
+
+class SupplyReads(unittest.TestCase):
+    def test_small_streams_are_read_before_the_big_ones(self):
+        names = [n for n, _ in cases.STREAMS]
+        self.assertLess(max(names.index(n) for n in ("case2", "craft", "loot")), min(names.index(n) for n in ("case1", "dis")))
+        self.assertGreaterEqual(cases.PAGES["case1"], 150)
+        self.assertGreaterEqual(cases.PAGES["dis"], 150)
+
+    def test_craft_shape_counts_fields_and_amounts_by_tier(self):
+        rows = [{"_id": "a", "createdAt": "x", "buyerId": "p", "transactionType": "craftItem", "itemCode": "steel", "quantity": 8, "item": {"code": "helmet4"}},
+                {"_id": "b", "createdAt": "x", "buyerId": "p", "transactionType": "craftItem", "itemCode": "steel", "quantity": 16, "item": {"code": "helmet4"}},
+                {"_id": "c", "createdAt": "x", "buyerId": "p", "transactionType": "craftItem", "item": {"code": "hammer2"}}]
+        got = cases.craft_shape(rows)
+        self.assertEqual(got["fields"], {"transactionType": 3, "itemCode": 2, "quantity": 2, "item": 3})
+        self.assertEqual(got["by_tier"][4], {("steel", 8, None): 1, ("steel", 16, None): 1})
+        self.assertEqual(got["by_tier"][2], {(None, None, None): 1})
