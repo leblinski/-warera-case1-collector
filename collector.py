@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -2177,6 +2177,52 @@ def fetch_supply(timeout=20.0):
 SUPPLY_HISTORY_DAYS = 60
 
 
+def supply_week(series, today):
+    """How a good's supply moved over the last week: {"from": day, "producing_pct", "units_pct"},
+    each the change from the newest point at least 7 days old (up to 10, so a missed day still
+    counts) to today's, in percent; None where either end is missing (units per day are kept
+    from 8 Dec 2026)."""
+    last = series[-1] if series else None
+    old = [p for p in series if 7 <= (today - date.fromisoformat(p["day"])).days <= 10]
+    if not last or not old:
+        return None
+    base = old[-1]
+
+    def pct(key):
+        a, b = base.get(key), last.get(key)
+        return round((b - a) / a * 100, 1) if a and b is not None else None
+    return {"from": base["day"], "producing_pct": pct("producing"), "units_pct": pct("units")}
+
+
+def supply_market(public_dir, code, now):
+    """What the market did with a good over the week, from its hourly candles (written earlier in
+    the run): {"price_pct": the last 24 hours' VWAP against the same 24 hours a week before,
+    "market_units_day": units sold a day, over the 7 days}. Empty when there are no candles."""
+    try:
+        body = json.loads((Path(public_dir) / "candles" / f"{code}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    ix = {c: i for i, c in enumerate(body.get("columns") or [])}
+    if not {"t", "quantity", "gold"} <= ix.keys():
+        return {}
+    end = now.timestamp()
+
+    def window(a, b):
+        q = g = 0.0
+        for bar in body.get("bars") or []:
+            if a <= bar[ix["t"]] < b:
+                q += bar[ix["quantity"]] or 0
+                g += bar[ix["gold"]] or 0
+        return q, g
+    q1, g1 = window(end - 86400, end)
+    q0, g0 = window(end - 8 * 86400, end - 7 * 86400)
+    qw, _ = window(end - 7 * 86400, end)
+    out = {"market_units_day": round(qw / 7, 1)}
+    if q1 and q0 and g0:
+        out["price_pct"] = round(((g1 / q1) / (g0 / q0) - 1) * 100, 1)
+    return out
+
+
 def write_supply(public_dir, data_dir, now):
     """Publish the census, carrying forward one point a day per good.
 
@@ -2203,12 +2249,14 @@ def write_supply(public_dir, data_dir, now):
     kept = (previous or {}).get("daily") or {}
     for code, row in supply["goods"].items():
         points = {point["day"]: point for point in kept.get(code, []) if isinstance(point, dict)}
-        points[day] = {"day": day, "producing": row["producing"]}
+        points[day] = {"day": day, "producing": row["producing"], "units": row["units_per_day"]}
         series = sorted(points.values(), key=lambda point: point["day"])[-SUPPLY_HISTORY_DAYS:]
         kept[code] = series
         first = series[0]["producing"] if series else None
         row["since"] = series[0]["day"] if series else None
         row["change"] = (row["producing"] - first) if (first is not None and row["producing"] is not None) else None
+        row["week"] = supply_week(series, now.date())
+        row.update(supply_market(public_dir, code, now))
     supply["daily"] = kept
     atomic_write(store, supply)
     atomic_write(public_dir / "supply.json", supply)
