@@ -2223,7 +2223,39 @@ def supply_market(public_dir, code, now):
     return out
 
 
-def write_supply(public_dir, data_dir, now):
+RECIPE_HOURS = 24
+
+
+def game_recipes(call, data_dir, now):
+    """Each producible good's production points and inputs, from the game's config, read at most
+    once a day (data/recipes.json): {code: {"type": raw|product, "points": n, "needs": {code: qty}}}.
+    For gold per production point and the refining chains (wood into bread, lead into ammo)."""
+    store = Path(data_dir) / "recipes.json"
+    try:
+        kept = json.loads(store.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        kept = None
+    fresh = kept and kept.get("fetched_at") and \
+        now - datetime.fromisoformat(kept["fetched_at"].replace("Z", "+00:00")) < timedelta(hours=RECIPE_HOURS)
+    if fresh or call is None:
+        return (kept or {}).get("items") or {}
+    try:
+        cfg = call("gameConfig.getGameConfig", None) or {}
+        items = {}
+        for code, it in (cfg.get("items") or {}).items():
+            if not isinstance(it, dict) or it.get("productionPoints") is None or it.get("type") not in ("raw", "product"):
+                continue
+            needs = {k: number(v) for k, v in (it.get("productionNeeds") or {}).items()}
+            items[code] = {"type": it["type"], "points": number(it["productionPoints"]), "needs": needs}
+        if items:
+            atomic_write(store, {"fetched_at": now.isoformat(), "items": items})
+            return items
+    except Exception as exc:  # a courtesy: the last good copy, or none
+        print(f"Recipes unavailable ({str(exc)[:60]}).", flush=True)
+    return (kept or {}).get("items") or {}
+
+
+def write_supply(public_dir, data_dir, now, call=None):
     """Publish the census, carrying forward one point a day per good.
 
     Their numbers are today's. The question a producer asks is which way a good is going,
@@ -2258,6 +2290,7 @@ def write_supply(public_dir, data_dir, now):
         row["week"] = supply_week(series, now.date())
         row.update(supply_market(public_dir, code, now))
     supply["daily"] = kept
+    supply["recipes"] = game_recipes(call, data_dir, now)
     atomic_write(store, supply)
     atomic_write(public_dir / "supply.json", supply)
     return 1
@@ -2451,7 +2484,8 @@ def main(argv=None):
             atomic_write(args.public_dir / "gear.json", build_gear_feed(output, gear, history))
             files += 1
         files += days
-        files += write_supply(args.public_dir, args.output.parent, when)
+        files += write_supply(args.public_dir, args.output.parent, when,
+                              lambda proc, params: client.call(proc, params, attempts=1))
         trade_daily, craft_daily, trade_sales, craft_hours, craft_held = {}, {}, [], {}, {}
         try:
             files += crafters.write_crafters(args.public_dir, output, when, args.archive_dir, daily=craft_daily, hours=craft_hours,

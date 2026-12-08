@@ -1532,3 +1532,19 @@ class SupplyWeek(unittest.TestCase):
                 {"columns": ["t", "open", "high", "low", "close", "quantity", "gold", "trades"], "bars": bars}))
             self.assertEqual(c.supply_market(d, "steel", now), {"market_units_day": round(60 / 7, 1), "price_pct": 10.0})
             self.assertEqual(c.supply_market(d, "iron", now), {})
+
+
+class Recipes(unittest.TestCase):
+    def test_read_once_a_day_and_kept(self):
+        import tempfile
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
+        cfg = {"items": {"lead": {"type": "raw", "productionPoints": 1}, "ammo": {"type": "product", "productionPoints": 4, "productionNeeds": {"lead": 4}},
+                         "case1": {"type": "case"}, "jet": {"type": "weapon", "productionPoints": None}}}
+        calls = []
+        with tempfile.TemporaryDirectory() as d:
+            got = c.game_recipes(lambda p, q: calls.append(p) or cfg, d, now)
+            self.assertEqual(got, {"lead": {"type": "raw", "points": 1.0, "needs": {}}, "ammo": {"type": "product", "points": 4.0, "needs": {"lead": 4.0}}})
+            self.assertEqual(c.game_recipes(lambda p, q: calls.append(p) or cfg, d, now + timedelta(hours=5)), got)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(c.game_recipes(lambda p, q: 1 / 0, d, now + timedelta(hours=30)), got)   # fails: the kept copy
