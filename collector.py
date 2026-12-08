@@ -2175,27 +2175,51 @@ def fetch_supply(timeout=20.0):
 SUPPLY_HISTORY_DAYS = 60
 
 
+def day_point(kept, day, producing, units):
+    """A good's point for one UTC day: the average of every reading taken that day ("n" readings
+    of producing companies, "nu" of units). Producing companies swing through the day, so one
+    reading - the last, say - says as much about the hour as the day. A figure kept before
+    averaging began counts as a single reading."""
+    kept = kept or {}
+    point = {"day": day}
+    for key, count, new in (("producing", "n", producing), ("units", "nu", units)):
+        old = kept.get(key)
+        k = kept.get(count, 1) if old is not None else 0
+        if new is None:
+            point[key], point[count] = old, k
+        else:
+            point[key] = new if not k else round((old * k + new) / (k + 1), 1)
+            point[count] = k + 1
+    return point
+
+
 def supply_week(series, today):
-    """How a good's supply moved over the last week: {"from": day, "producing_pct", "units_pct"},
-    each the change from the newest point at least 7 days old (up to 10, so a missed day still
-    counts) to today's, in percent; None where either end is missing (units per day are kept
+    """How a good's supply moved over the last finished week: {"from": day, "to": day,
+    "producing_pct", "units_pct"}. Today is still being read, so the week ends yesterday and is
+    compared with the newest day 7 to 10 days before that (a missed day still counts), both as
+    whole-day averages, in percent; None where either end is missing (units per day are kept
     from 8 Dec 2026)."""
-    last = series[-1] if series else None
-    old = [p for p in series if 7 <= (today - date.fromisoformat(p["day"])).days <= 10]
-    if not last or not old:
+    done = [p for p in series if date.fromisoformat(p["day"]) < today]
+    last = done[-1] if done else None
+    if not last:
+        return None
+    end = date.fromisoformat(last["day"])
+    old = [p for p in done if 7 <= (end - date.fromisoformat(p["day"])).days <= 10]
+    if not old:
         return None
     base = old[-1]
 
     def pct(key):
         a, b = base.get(key), last.get(key)
         return round((b - a) / a * 100, 1) if a and b is not None else None
-    return {"from": base["day"], "producing_pct": pct("producing"), "units_pct": pct("units")}
+    return {"from": base["day"], "to": last["day"], "producing_pct": pct("producing"), "units_pct": pct("units")}
 
 
 def supply_market(public_dir, code, now):
-    """What the market did with a good over the week, from its hourly candles (written earlier in
-    the run): {"price_pct": the last 24 hours' VWAP against the same 24 hours a week before,
-    "market_units_day": units sold a day, over the 7 days}. Empty when there are no candles."""
+    """What the market did with a good over the last finished week, from its hourly candles
+    (written earlier in the run): {"price_pct": yesterday's VWAP (a UTC day) against the day a
+    week before it, "market_units_day": units sold a day over the 7 days to yesterday}. Empty
+    when there are no candles."""
     try:
         body = json.loads((Path(public_dir) / "candles" / f"{code}.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -2203,7 +2227,7 @@ def supply_market(public_dir, code, now):
     ix = {c: i for i, c in enumerate(body.get("columns") or [])}
     if not {"t", "quantity", "gold"} <= ix.keys():
         return {}
-    end = now.timestamp()
+    end = datetime(now.year, now.month, now.day, tzinfo=timezone.utc).timestamp()   # today's midnight
 
     def window(a, b):
         q = g = 0.0
@@ -2279,7 +2303,7 @@ def write_supply(public_dir, data_dir, now, call=None):
     kept = (previous or {}).get("daily") or {}
     for code, row in supply["goods"].items():
         points = {point["day"]: point for point in kept.get(code, []) if isinstance(point, dict)}
-        points[day] = {"day": day, "producing": row["producing"], "units": row["units_per_day"]}
+        points[day] = day_point(points.get(day), day, row["producing"], row["units_per_day"])
         series = sorted(points.values(), key=lambda point: point["day"])[-SUPPLY_HISTORY_DAYS:]
         kept[code] = series
         first = series[0]["producing"] if series else None
