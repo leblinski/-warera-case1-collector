@@ -241,6 +241,7 @@ class SupplyReads(unittest.TestCase):
         self.assertLess(max(names.index(n) for n in ("case2", "craft", "loot")), min(names.index(n) for n in ("case1", "dis")))
         self.assertGreaterEqual(cases.PAGES["case1"], 150)
         self.assertGreaterEqual(cases.PAGES["dis"], 150)
+        self.assertEqual(set(cases.PARALLEL), {"case1", "dis"})
 
     def test_craft_shape_counts_fields_and_amounts_by_tier(self):
         rows = [{"_id": "a", "createdAt": "x", "buyerId": "p", "transactionType": "craftItem", "itemCode": "steel", "quantity": 8, "item": {"code": "helmet4"}},
