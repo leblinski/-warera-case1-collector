@@ -1499,3 +1499,36 @@ class CollectorTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SupplyWeek(unittest.TestCase):
+    """A good's supply over the last week, from the points kept a day apart."""
+    def test_change_from_the_point_a_week_back(self):
+        from datetime import date
+        s = [{"day": "2026-12-01", "producing": 100, "units": None},
+             {"day": "2026-12-02", "producing": 110, "units": 1000.0},
+             {"day": "2026-12-09", "producing": 121, "units": 900.0}]
+        w = c.supply_week(s, date(2026, 12, 9))
+        self.assertEqual(w, {"from": "2026-12-02", "producing_pct": 10.0, "units_pct": -10.0})
+
+    def test_nothing_until_a_week_is_kept(self):
+        from datetime import date
+        s = [{"day": "2026-12-05", "producing": 100}, {"day": "2026-12-09", "producing": 90}]
+        self.assertIsNone(c.supply_week(s, date(2026, 12, 9)))
+        old = [{"day": "2026-12-01", "producing": 100}, {"day": "2026-12-09", "producing": 90}]
+        self.assertEqual(c.supply_week(old, date(2026, 12, 9)), {"from": "2026-12-01", "producing_pct": -10.0, "units_pct": None})
+
+    def test_the_market_side_of_a_week(self):
+        import tempfile
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
+        e = now.timestamp()
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "candles").mkdir()
+            bars = [[e - 3600, 0, 0, 0, 0, 10, 22.0, 1],               # today: 2.2 each
+                    [e - 7 * 86400 - 3600, 0, 0, 0, 0, 10, 20.0, 1],   # a week ago: 2.0
+                    [e - 3 * 86400, 0, 0, 0, 0, 50, 100.0, 1]]
+            (Path(d) / "candles" / "steel.json").write_text(json.dumps(
+                {"columns": ["t", "open", "high", "low", "close", "quantity", "gold", "trades"], "bars": bars}))
+            self.assertEqual(c.supply_market(d, "steel", now), {"market_units_day": round(60 / 7, 1), "price_pct": 10.0})
+            self.assertEqual(c.supply_market(d, "iron", now), {})
