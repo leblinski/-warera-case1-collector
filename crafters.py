@@ -366,7 +366,7 @@ def _rows(led, first, day1, tot, gear, now_hk, hours=None, held=None):
         rows.append([pid, round(r[0]), round(r[1] / r[0], 4) if r[0] else None, round(r[2]), round(r[3] / r[2], 4) if r[2] else None,
                      1 if need_scrap and r[2] < need_scrap * 0.5 else 0, s7["sold"], tiers, round(rev), round(mat), round(rev - mat),
                      round(sum(q for q, _, _ in led.lots.get(pid, {}).get("steel", []))),
-                     s7["crafted"], s7["dis"], s7["held"], round(s7["held_gain"]), s7["unvalued"]])
+                     s7["crafted"], s7["dis"], s7["held"], round(s7["held_gain"]), s7["unvalued"], round(s7["held_cost"])])
     return rows
 
 
@@ -392,7 +392,8 @@ def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=Non
                       "costing": "by craft time: each piece costed when crafted (own purchases oldest first, else market), "
                                  "sales matched to it by item and rolls; unsold valued at today's price for its rolls"},
             "columns": ["id", "steel_bought", "steel_price", "scrap_bought", "scrap_price", "own_scrap", "pieces", "tiers",
-                        "revenue", "materials", "result", "steel_left", "crafted", "dismantled", "held", "held_gain", "held_unvalued"],
+                        "revenue", "materials", "result", "steel_left", "crafted", "dismantled", "held", "held_gain", "held_unvalued",
+                        "held_cost"],
             "crafters": rows}
 
 
@@ -588,7 +589,7 @@ class Ledger:
 
     def summary(self, pid, start, gear):
         s = {"crafted": 0, "sold": 0, "revenue": 0.0, "cost": 0.0, "dis": 0, "dis_value": 0.0, "dis_cost": 0.0,
-             "held": 0, "held_gain": 0.0, "unvalued": 0}
+             "held": 0, "held_gain": 0.0, "held_cost": 0.0, "unvalued": 0}
         for h, v in self.made.get(pid, {}).items():
             if h >= start:
                 for k, i in (("crafted", 0), ("sold", 1), ("revenue", 2), ("cost", 3), ("dis", 4), ("dis_value", 5), ("dis_cost", 6)):
@@ -603,7 +604,7 @@ class Ledger:
                     if val is None:
                         s["unvalued"] += 1
                     else:
-                        s["held_gain"] += val - cost
+                        s["held_gain"] += val - cost; s["held_cost"] += cost
         return s
 
     def prune(self, now):
@@ -910,7 +911,7 @@ def build_long(archive_dir, payload, now, led=None, gear=None, days=LONG_DAYS, d
             r = tot["players"].get(pid) or [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, {}]
             row = [pid, round(r[0]), round(r[1] / r[0], 4) if r[0] else None, round(r[2]), round(r[3] / r[2], 4) if r[2] else None,
                    e[c["own_scrap"]], 0, [], 0, 0, 0, round(sum(q for q, _, _ in led.lots.get(pid, {}).get("steel", []))) if led else e[c["steel_left"]],
-                   0, 0, 0, 0, 0]
+                   0, 0, 0, 0, 0, 0]
             by[pid] = row; rows.append(row)
         rev, mat, res, n = e[c["revenue"]], e[c["materials"]], e[c["result"]], e[c["pieces"]]
         row[6] += n; row[8] += rev; row[9] += mat; row[10] += res
@@ -918,7 +919,7 @@ def build_long(archive_dir, payload, now, led=None, gear=None, days=LONG_DAYS, d
             row[7] = e[c["tiers"]]
         row.append([rev, mat, res, n])
     for row in rows:
-        if len(row) < 18:
+        if len(row) < 19:
             row.append(None)
     rows.sort(key=lambda row: row[8], reverse=True)
     if daily is not None:
@@ -937,7 +938,7 @@ def build_long(archive_dir, payload, now, led=None, gear=None, days=LONG_DAYS, d
                                  "(each sale costed as crafted, oldest purchases first), in before_log"},
             "columns": ["id", "steel_bought", "steel_price", "scrap_bought", "scrap_price", "own_scrap", "pieces", "tiers",
                         "revenue", "materials", "result", "steel_left", "crafted", "dismantled", "held", "held_gain", "held_unvalued",
-                        "before_log"],
+                        "held_cost", "before_log"],
             "crafters": rows}
 
 
