@@ -30,8 +30,10 @@ before that moment, from the collector's own fills), whether the player bought i
 dropped: either way that is what opening it gave up. What they actually paid for cases they
 bought, and got for ones they sold, comes from their own market trades.
 
-Toolboxes are left out. Coverage starts when this began; if a run cannot read all the way
-back to the last one (time or page cap), the gap is recorded rather than guessed.
+Toolboxes are left out. Coverage starts when this began. A run that cannot read all the way
+back to the last one (time or page cap) keeps where it stopped, and it and later runs read on
+from there with the time they have left (fill_gaps); only a stretch still unread after 6 hours
+is recorded as a gap, rather than guessed.
 
 A dismantle is costed at what the player paid for that very piece - the same item with the same
 rolls, bought on the market in the window (from the gear sales the collector keeps) - or, for a
@@ -69,6 +71,7 @@ PAGES = {"loot": 60, "case1": 200, "dis": 200}   # per stream, where not MAX_PAG
 PARALLEL = ("case1", "dis")                      # read side by side
 LIMIT = 100
 MAX_PAGES = 60            # per stream per run; ~6,000 rows, an hour of dismantles
+GAP_GIVE_UP = timedelta(hours=6)   # a stretch not read on by then is left as a gap (crafting settles an hour 2 h after it)
 FIRST_PAGES = 5           # a cold start reads only the last few minutes rather than backfill
 BUDGET_SECONDS = 150      # unless the caller gives more (collector.py gives what the run can spare)
 WINDOWS = (7, 30)
@@ -262,14 +265,26 @@ def tier_of(code):
     return int(m.group(1)) if m else {"knife": 1, "gun": 2, "rifle": 3, "sniper": 4, "tank": 5, "jet": 6}.get(code)
 
 
-def read_stream(call, params, last, deadline, max_pages=MAX_PAGES):
-    """Rows newer than `last` ({"at": iso, "ids": [...]}), newest first, and the new marker.
+def _newer(raw, mark):
+    """Whether a row is newer than a marker ({"at": iso, "ids": [...]}) or is one of its rows."""
+    at, m = _ts(raw["createdAt"]), _ts(mark["at"])
+    return at > m or (at == m and raw.get("_id") in set(mark.get("ids") or ()))
 
-    Stops at the first row at or before the last one seen. Returns (rows, marker, complete)."""
-    last_at = _ts(last["at"]) if last and last.get("at") else None
-    seen = set((last or {}).get("ids") or [])
-    rows, cursor, complete = [], None, False
-    pages = max_pages if last_at else FIRST_PAGES
+
+def _edge(rows, last=True):
+    """A marker for the newest (last=False) or oldest row read: its time and every row read at it."""
+    r = rows[-1] if last else rows[0]
+    return {"at": r["createdAt"], "ids": [x.get("_id") for x in rows if x["createdAt"] == r["createdAt"]][:200]}
+
+
+def _pages(call, params, stop, deadline, pages, cursor=None, skip=None):
+    """Rows newest first from `cursor` until the first at or before `stop` (a marker; None: no
+    past), leaving out those at or after `skip` (a marker: rows already read, for a cursor kept
+    from an earlier run, in case the game's cursor is an offset that new rows have pushed back).
+    Returns (rows, next cursor, complete)."""
+    stop_at = _ts(stop["at"]) if stop and stop.get("at") else None
+    seen = set((stop or {}).get("ids") or [])
+    rows, complete = [], False
     for _ in range(pages):
         if time.monotonic() > deadline:
             break
@@ -280,14 +295,26 @@ def read_stream(call, params, last, deadline, max_pages=MAX_PAGES):
         items, cursor = data.get("items") or [], data.get("nextCursor")
         done = False
         for raw in items:
+            if skip and _newer(raw, skip):
+                continue
             at = _ts(raw["createdAt"])
-            if last_at and (at < last_at or (at == last_at and raw.get("_id") in seen) or raw.get("_id") in seen):
+            if stop_at and (at < stop_at or raw.get("_id") in seen):
                 done = True
                 break
             rows.append(raw)
         if done or not cursor:
             complete = True
             break
+    return rows, cursor, complete
+
+
+def read_stream(call, params, last, deadline, max_pages=MAX_PAGES):
+    """Rows newer than `last` ({"at": iso, "ids": [...]}), newest first, and the new marker.
+
+    Stops at the first row at or before the last one seen. Returns (rows, marker, complete,
+    cursor): cursor is where the next page would start, for filling the rest in a later run."""
+    last_at = _ts(last["at"]) if last and last.get("at") else None
+    rows, cursor, complete = _pages(call, params, last if last_at else None, deadline, max_pages if last_at else FIRST_PAGES)
     if not last_at:
         complete = True                       # a cold start does not claim to have a past
     if rows:
@@ -296,7 +323,38 @@ def read_stream(call, params, last, deadline, max_pages=MAX_PAGES):
         marker = {"at": rows[0]["createdAt"], "ids": ids[:200]}
     else:
         marker = last
-    return rows, marker, complete
+    return rows, marker, complete, cursor
+
+
+def fill_gaps(call, state, deadline, fold_rows, now):
+    """Reads on into the stretches earlier runs ran out of time for (state["open"]), newest first,
+    from the cursor each one stopped at, with what is left of the run. A stretch read to its end is
+    closed; one still open after GAP_GIVE_UP goes to state["gaps"] for good. Returns how many rows each stream gained."""
+    params = dict(STREAMS)
+    got, keep = Counter(), []
+    for gap in sorted(state.get("open", []), key=lambda g: g["from"]["at"], reverse=True):
+        name = gap["stream"]
+        try:
+            if time.monotonic() > deadline or name not in params:
+                raise TimeoutError
+            rows, cursor, complete = _pages(call, params[name], gap["stop"], deadline, PAGES.get(name, MAX_PAGES),
+                                            cursor=gap["cursor"], skip=gap["from"])
+        except TimeoutError:
+            rows, cursor, complete = [], gap["cursor"], False
+        except Exception:                  # a page the game would not serve: try again next run
+            rows, cursor, complete = [], gap["cursor"], False
+        fold_rows(name, rows)
+        got[name] += len(rows)
+        if complete:
+            continue
+        if rows:
+            gap = dict(gap, cursor=cursor, **{"from": _edge(rows)})
+        if cursor and _ts(gap["opened"]) > now - GAP_GIVE_UP:
+            keep.append(gap)
+        else:
+            state["gaps"].append([name, gap["stop"]["at"], gap["from"]["at"]])
+    state["open"] = keep
+    return dict(got)
 
 
 def _load_day(store, day):
@@ -328,6 +386,12 @@ def collect(call, archive_dir, now, budget=BUDGET_SECONDS, payload=None):
     # about 2 s to answer and requests are spaced 0.5 s apart, so one alone leaves it idle).
     got = {}
 
+    def fold_rows(name, rows):
+        for raw in rows:
+            day = raw["createdAt"][:10]
+            body = days.get(day) or days.setdefault(day, _load_day(store, day))
+            fold(body, name, raw, price_at(book, name, _ts(raw["createdAt"]), now_price.get(name)) if name in CASES else None)
+
     def one(name, params):
         last = state["streams"].get(name)
         try:
@@ -345,15 +409,16 @@ def collect(call, archive_dir, now, budget=BUDGET_SECONDS, payload=None):
         if isinstance(got.get(name), Exception):
             read[name] = f"error: {got[name]}"[:120]
             continue
-        last, rows, marker, complete = got[name]
-        for raw in rows:
-            day = raw["createdAt"][:10]
-            body = days.get(day) or days.setdefault(day, _load_day(store, day))
-            fold(body, name, raw, price_at(book, name, _ts(raw["createdAt"]), now_price.get(name)) if name in CASES else None)
-        if not complete and last and rows:
-            state["gaps"].append([name, last.get("at"), rows[-1]["createdAt"]])
+        last, rows, marker, complete, cursor = got[name]
+        fold_rows(name, rows)
+        if not complete and last and rows:   # the rest is read on in this run or later ones (fill_gaps)
+            state.setdefault("open", []).append({"stream": name, "stop": last, "from": _edge(rows), "cursor": cursor,
+                                                 "opened": now.isoformat()})
         state["streams"][name] = marker
         read[name] = len(rows)
+    filled = fill_gaps(call, state, deadline, fold_rows, now)
+    if filled:
+        read["filled"] = filled
     if "backfill" not in state and time.monotonic() < deadline:
         try:
             state["backfill"] = backfill_case_rolls(call, store, days, book, now_price, now, deadline)
