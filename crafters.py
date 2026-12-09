@@ -1025,7 +1025,9 @@ def holdings(led, gear, sells, now):
                 rows.append([code, roll, src, n, first, last, round(cost, 2), sorted(each)])
             if by and key not in shard["px"]:
                 g = (gear or {}).get(code) or {}
-                r = (g.get("rolls") or {}).get(roll) or {}
+                # the valuation keys rolls "a=1;b=2", this ledger "a=1,b=2": a two-stat piece
+                # never matched and every one of them fell back to the item's level
+                r = (g.get("rolls") or {}).get(";".join(sorted(p for p in roll.replace(";", ",").split(",") if p))) or {}
                 price, level = (r.get("price"), 0) if r.get("price") is not None else (g.get("level"), 1)
                 st = (sells or {}).get(code) or {}
                 secs = st.get(roll, st.get(""))

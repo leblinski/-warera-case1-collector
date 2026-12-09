@@ -325,5 +325,24 @@ class CraftersOverTime(unittest.TestCase):
 
 
 
+class HeldPriceTest(unittest.TestCase):
+    """A held two-stat piece is priced from its own rolls, not the item's level."""
+
+    def test_two_stat_rolls_find_their_price(self):
+        from types import SimpleNamespace
+        hk = crafters._hk(NOW - timedelta(hours=5))
+        led = SimpleNamespace(held={'aaaa01': {
+            'jet|attack=294,criticalChance=49': [[hk, 429.05, 'c']],
+            'jet|attack=249,criticalChance=44': [[hk, 429.05, 'c']],
+            'jet|attack=250,criticalChance=41': [[hk, 429.05, 'c']]}}, orphan={})
+        gear = {'jet': {'level': 450.5, 'rolls': {
+            'attack=294;criticalChance=49': {'price': 640.0},
+            'attack=249;criticalChance=44': {'price': 470.0}}}}
+        px = crafters.holdings(led, gear, {}, NOW)['01']['px']
+        self.assertEqual(px['jet|attack=294,criticalChance=49'][:2], [640.0, 0])
+        self.assertEqual(px['jet|attack=249,criticalChance=44'][:2], [470.0, 0])
+        self.assertEqual(px['jet|attack=250,criticalChance=41'][:2], [450.5, 1])   # unpriced: the level
+
+
 if __name__ == '__main__':
     unittest.main()
