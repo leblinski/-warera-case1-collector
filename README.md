@@ -23,6 +23,15 @@ players read through the suite. Nothing is served publicly.
    `public/` to the Worker in `feed/`, which has no public address: the suite reaches it
    over a service binding after a sign-in. Without the two secrets the run still collects
    and commits, and the feed is simply not updated.
+
+   To keep the history files in Cloudflare R2 rather than in git (`store.py`): create a
+   private R2 bucket named `warera-archive`, then an R2 API token with Object Read & Write
+   on that bucket only, and add its key pair as the secrets `R2_ACCESS_KEY_ID` and
+   `R2_SECRET_ACCESS_KEY`. Run **Seed the R2 archive** once under Actions: it copies every
+   file in, reads each back, and stores the whole git history as one bundle under
+   `backup/`. From then on each run brings the files down, saves what changed and keeps
+   every changed file's previous copy for 30 days (`python store.py restore --at <UTC time>
+   --to <dir>` rebuilds any moment in that window).
 2. Push the project to `main`. Changes to the collector, config, tests, or workflow
    automatically start collection. You can also select **Run workflow** under
    [Actions](https://github.com/leblinski/-warera-case1-collector/actions).

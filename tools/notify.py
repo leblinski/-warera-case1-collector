@@ -59,6 +59,17 @@ def summarise(outcome):
         fields.append(("Failed", ", ".join(sorted(failed)[:12]), False))
     if degraded:
         fields.append(("Degraded", ", ".join(sorted(degraded)[:12]), False))
+    # The history files in R2 (store.py). Only once a bucket is set up: until then, silent.
+    store = read("data/store-report.json")
+    store_outcome = os.environ.get("STORE_OUTCOME", "")
+    if store_outcome and store_outcome != "skipped":
+        if store and store.get("step") == "push" and store.get("ok"):
+            fields.append(("Archive (R2)", f"{store.get('added', 0)} new, {store.get('changed', 0)} changed", True))
+        else:
+            why = (store or {}).get("error") or "; ".join((store or {}).get("refused") or []) or f"step {store_outcome}"
+            fields.append(("Archive (R2) problem", why[:900], False))
+            if colour == GREEN:
+                colour, title = AMBER, "Collector ran; the R2 archive needs a look"
 
     return {"embeds": [{"title": title, "color": colour,
                         "fields": [{"name": n, "value": str(v), "inline": i} for n, v, i in fields]

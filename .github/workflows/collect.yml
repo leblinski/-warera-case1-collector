@@ -54,6 +54,10 @@ jobs:
       # Whether the feed can be published: the suite's private store needs a Cloudflare
       # token (Workers Scripts: Edit) and the account id, both repository secrets.
       HAS_FEED_STORE: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+      # Whether the history files can be kept in R2 (store.py): an R2 API token's key pair
+      # (Object Read & Write on the bucket) and the account id, all repository secrets.
+      HAS_ARCHIVE_STORE: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+      R2_BUCKET: warera-archive
     steps:
       - uses: actions/checkout@v4
         with:
@@ -84,6 +88,20 @@ jobs:
           path: data/crafting_ledger.json
           key: crafting-ledger-${{ github.run_id }}
           restore-keys: crafting-ledger-
+      # The history files are moving from git to R2 (store.py). While git still holds them,
+      # this brings down anything the bucket has that is newer than the checkout. A failure
+      # here only means this run does not save to R2; collection goes on from git.
+      - name: Bring the archive down from R2
+        id: pull
+        if: ${{ env.HAS_ARCHIVE_STORE == 'true' }}
+        continue-on-error: true
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          pip install --quiet --disable-pip-version-check boto3==1.40.76
+          python store.py pull
       - name: Collect transactions and input prices
         id: collect
         continue-on-error: true
@@ -109,6 +127,18 @@ jobs:
         with:
           path: data/crafting_ledger.json
           key: crafting-ledger-${{ github.run_id }}
+      # Saved to R2 before git: each changed file's previous copy is kept 30 days, and a
+      # day file that would shrink or a file that vanished is refused (the bucket keeps its
+      # copy) and reported on Discord. Never fails the run while git still holds the files.
+      - name: Save the archive to R2
+        id: push
+        if: ${{ !cancelled() && steps.validate.outcome == 'success' && steps.pull.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python store.py push
       # The write-once archive, the daily book snapshots, the supply series and the
       # equipment day files are committed; the rolling cache is not - see the restore step
       # above - and neither are the served artifacts under public/. Those exclusions keep
@@ -178,6 +208,7 @@ jobs:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           DISCORD_ONLY_WHEN_WRONG: ${{ vars.DISCORD_ONLY_WHEN_WRONG }}
           COLLECT_OUTCOME: ${{ steps.collect.outcome }}
+          STORE_OUTCOME: ${{ env.HAS_ARCHIVE_STORE == 'true' && (steps.pull.outcome == 'failure' && 'failure' || steps.push.outcome || 'skipped') || '' }}
         run: python tools/notify.py
       - name: Require healthy live collection
         if: ${{ !cancelled() && steps.collect.outcome != 'skipped' }}

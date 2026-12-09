@@ -1,0 +1,48 @@
+name: Seed the R2 archive
+
+# Run once, by hand, after the R2 bucket and its secrets are set up (see store.py and the
+# README). Copies every history file from main into the empty bucket and reads each one
+# back, then uploads the whole git history as one bundle file to backup/ - so nothing is
+# lost whatever is later done to the repository's history. Refuses to run over a bucket
+# that already holds an archive.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # The collector's own lock: no collection run may change the files mid-copy.
+    concurrency:
+      group: warera-case1-collector-collect
+      cancel-in-progress: false
+    env:
+      R2_BUCKET: warera-archive
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the R2 client
+        run: pip install --quiet --disable-pip-version-check boto3==1.40.76
+      - name: Test the store
+        run: python -m unittest tests.test_store -v
+      - name: Copy every history file into the bucket and read each one back
+        run: python store.py seed
+      - name: Check the bucket against the checkout
+        run: python store.py verify
+      - name: Keep the whole git history in the bucket
+        run: |
+          name="git-history-$(date -u +%Y-%m-%d).bundle"
+          git bundle create "$RUNNER_TEMP/$name" --all
+          git bundle verify "$RUNNER_TEMP/$name"
+          python store.py backup "$RUNNER_TEMP/$name"

@@ -11,3 +11,5 @@ public/
 
 # State between runs, handed on in the Actions cache (see collect.yml), never committed.
 data/crafting_ledger.json
+# What the last R2 sync did, for the Discord notice (store.py).
+data/store-report.json
