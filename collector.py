@@ -2173,6 +2173,182 @@ def fetch_supply(timeout=20.0):
 
 
 SUPPLY_HISTORY_DAYS = 60
+ACTIVITY_URL = "https://spywarera.com/"
+ACTIVITY_MINUTES = 60
+FLOW_DAYS = 14
+
+
+def fetch_activity(timeout=20.0):
+    """The game's daily fighting: {"damage": [{day, total}], "pills": [{day, total}]} - damage dealt
+    and pills taken per UTC day, from the same census's front page (its deferred props, as
+    fetch_supply reads them). Damage is the nearest thing to a demand line for food and ammo, whose
+    use is logged nowhere; pills taken is cocain's use outright. None on any failure."""
+    def ask(version):
+        headers = {"Accept": "application/json", "X-Inertia": "true",
+                   "X-Inertia-Partial-Component": "Welcome",
+                   "X-Inertia-Partial-Data": "pillsPerDay,damagePerDay",
+                   "User-Agent": "warera-case1-collector/1.0 (once an hour)"}
+        if version:
+            headers["X-Inertia-Version"] = version
+        with build_opener(NoRedirect()).open(Request(ACTIVITY_URL, headers=headers), timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    try:
+        try:
+            body = ask(None)
+        except HTTPError as exc:
+            if exc.code != 409:
+                raise
+            body = ask(exc.headers.get("X-Inertia-Version"))
+        props = (body or {}).get("props") or {}
+
+        def days(key):
+            out = []
+            for row in ((props.get(key) or {}).get("days") or [])[-SUPPLY_HISTORY_DAYS:]:
+                if isinstance(row, dict) and row.get("date") and number(row.get("total")) is not None:
+                    out.append({"day": str(row["date"])[:10], "total": number(row["total"])})
+            return out
+        got = {"damage": days("damagePerDay"), "pills": days("pillsPerDay")}
+        return got if got["damage"] or got["pills"] else None
+    except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"Activity feed unavailable ({str(exc)[:60]}); keeping the last.", flush=True)
+        return None
+
+
+def activity(previous, now, fetch=fetch_activity):
+    """The kept activity, read again when over ACTIVITY_MINUTES old: {"fetched_at", "damage", "pills"}."""
+    kept = (previous or {}).get("activity") or {}
+    try:
+        age = now - datetime.fromisoformat(str(kept.get("fetched_at")).replace("Z", "+00:00"))
+    except ValueError:
+        age = None
+    if age is not None and age < timedelta(minutes=ACTIVITY_MINUTES):
+        return kept
+    got = fetch()
+    if not got:
+        return kept or None
+    got["fetched_at"] = now.isoformat()
+    return got
+
+
+def _week_pct(series, key, today):
+    """A daily series' change over the last finished week: (yesterday's point, % against the
+    newest day 7 to 10 days before it), the series [{day, key}] oldest first; % None if no base."""
+    done = [p for p in series if p.get(key) is not None and date.fromisoformat(p["day"]) < today]
+    if not done:
+        return None, None
+    last, end = done[-1], date.fromisoformat(done[-1]["day"])
+    old = [p for p in done if 7 <= (end - date.fromisoformat(p["day"])).days <= 10]
+    base = old[-1][key] if old else None
+    return last, (round((last[key] - base) / base * 100, 1) if base else None)
+
+
+def flows(archive_dir, today):
+    """What the game's own log says went in and out, per finished UTC day for FLOW_DAYS:
+    scraps made by dismantling and used by crafting, Case I and II opened, and steel into gear
+    crafts (by the recipe, from what was crafted). From the cases archive the collector keeps.
+    {"daily": [{day, scraps_in, scraps_out, case1, case2, steel}], "scraps": {...}, "case1": {...},
+    "case2": {...}, "steel": {...}}: each the last finished day's figures and their week's change."""
+    import cases
+    store = Path(archive_dir) / "cases"
+    try:
+        state = json.loads((store / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    daily = []
+    for back in range(FLOW_DAYS, 0, -1):
+        day = (today - timedelta(days=back)).isoformat()
+        if not (store / f"{day}.json.gz").exists():
+            continue
+        d = cases._load_day(store, day)
+        cover = {k: read_share(state, k, day) for k in ("dis", "craft", "case1", "case2")}
+
+        def whole(value, stream):
+            """A day's figure, scaled up for the stretches of it the log could not be read."""
+            share = cover[stream]
+            return round(value / share) if value and share >= MIN_COVER else None
+        opened = {c: sum(sum(r.values()) for r in (d.get("open") or {}).get(c, {}).values()) for c in ("case1", "case2")}
+        crafted = {code: v[0] for code, v in (d.get("craft") or {}).items()}
+        row = {"day": day,
+               "scraps_in": whole(sum(v[1] for v in (d.get("dis") or {}).values()), "dis"),
+               "scraps_out": whole(sum(v[1] for v in (d.get("craft") or {}).values()), "craft"),
+               "case1": whole(opened["case1"], "case1"), "case2": whole(opened["case2"], "case2"),
+               "steel": whole(cases.steel_used(crafted)[0], "craft") if crafted else None,
+               "read": {k: round(v, 3) for k, v in cover.items()}}
+        if any(row[k] is not None for k in ("scraps_in", "scraps_out", "case1", "case2")):
+            daily.append(row)
+    out = {"daily": daily}
+    both = [p for p in daily if p["scraps_in"] is not None and p["scraps_out"] is not None]
+    last, made_pct = _week_pct(both, "scraps_in", today)
+    if last:
+        _, used_pct = _week_pct(both, "scraps_out", today)
+        week = [p for p in both if (date.fromisoformat(last["day"]) - date.fromisoformat(p["day"])).days < 7]
+        out["scraps"] = {"day": last["day"], "made": last["scraps_in"], "used": last["scraps_out"],
+                         "net": last["scraps_in"] - last["scraps_out"], "made_pct": made_pct, "used_pct": used_pct,
+                         "week_net": sum(p["scraps_in"] - p["scraps_out"] for p in week), "week_days": len(week),
+                         "read": min(last["read"]["dis"], last["read"]["craft"])}
+    for case in ("case1", "case2", "steel"):
+        last, pct = _week_pct(daily, case, today)
+        if last:
+            out[case] = {"day": last["day"], "used": last[case], "used_pct": pct}
+    return out
+
+
+MIN_COVER = 0.5
+
+
+def read_share(state, stream, day):
+    """The share of a UTC day a cases stream was read for: from when reading began ("since"),
+    less the stretches recorded as gaps and those still open, each clipped to the day."""
+    start = datetime.fromisoformat(day + "T00:00:00+00:00")
+    end = start + timedelta(days=1)
+
+    def at(v):
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    lost = []
+    if state.get("since"):
+        lost.append((start, min(end, at(state["since"]))))
+    for row in state.get("gaps") or []:
+        if isinstance(row, list) and len(row) == 3 and row[0] == stream:
+            lost.append((at(row[1]), at(row[2])))
+    for row in state.get("open") or []:
+        if isinstance(row, dict) and row.get("stream") == stream and row.get("from") and row.get("stop"):
+            a, b = sorted((at(row["from"]), at(row["stop"])))
+            lost.append((a, b))
+    lost = sorted((max(a, start), min(b, end)) for a, b in lost if b > start and a < end)
+    missing, edge = 0.0, start
+    for a, b in lost:                             # merged, so overlaps count once
+        a = max(a, edge)
+        if b > a:
+            missing += (b - a).total_seconds()
+            edge = b
+    return max(0.0, 1 - missing / 86400)
+
+
+def uses(goods, recipes, act, flow, today):
+    """Each good's use a day, where anything records it: {code: {"units", "how", "net"}}.
+    A raw good is used by refining - the units a day of every good made from it, times the input
+    its recipe takes, so it assumes refiners make what the census says. Cocain is the pills taken
+    yesterday. Steel's known use is gear crafts only (construction is logged nowhere), so it gets
+    no net. "net" is made less used: positive, stock is building; negative, it is being drawn."""
+    out = {}
+    for code, recipe in (recipes or {}).items():
+        made = (goods.get(code) or {}).get("units_per_day")
+        for raw, qty in (recipe.get("needs") or {}).items():
+            if made is not None and raw in goods:
+                u = out.setdefault(raw, {"units": 0.0, "how": "refined", "into": []})
+                u["units"] += qty * made
+                u["into"].append(code)
+    last, _ = _week_pct((act or {}).get("pills") or [], "total", today)
+    if last and "cocain" in goods:
+        out["cocain"] = {"units": last["total"], "how": "pills taken", "day": last["day"]}
+    steel = (flow or {}).get("steel")
+    if steel and steel.get("used") and "steel" in goods:
+        out["steel"] = {"units": steel["used"], "how": "gear crafts", "day": steel["day"], "partial": True}
+    for code, u in out.items():
+        made = goods[code].get("units_per_day")
+        u["units"] = round(u["units"], 1)
+        u["net"] = None if u.get("partial") or made is None else round(made - u["units"], 1)
+    return out
 
 
 def day_point(kept, day, producing, units):
@@ -2277,7 +2453,7 @@ def game_recipes(call, data_dir, now):
     return (kept or {}).get("items") or {}
 
 
-def write_supply(public_dir, data_dir, now, call=None):
+def write_supply(public_dir, data_dir, now, call=None, archive_dir=None, fetch_activity_=None):
     """Publish the census, carrying forward one point a day per good.
 
     Their numbers are today's. The question a producer asks is which way a good is going,
@@ -2313,6 +2489,21 @@ def write_supply(public_dir, data_dir, now, call=None):
         row.update(supply_market(public_dir, code, now))
     supply["daily"] = kept
     supply["recipes"] = game_recipes(call, data_dir, now)
+    act = activity(previous, now, **({"fetch": fetch_activity_} if fetch_activity_ else {}))
+    if act:
+        supply["activity"] = act
+        for key in ("damage", "pills"):
+            last, pct = _week_pct(act.get(key) or [], "total", now.date())
+            if last:
+                supply.setdefault("demand", {})[key] = {"day": last["day"], "total": last["total"], "pct": pct}
+    flow = flows(archive_dir, now.date()) if archive_dir else {}
+    if flow:
+        for code in ("scraps", "case1", "case2"):
+            if code in flow:
+                flow[code].update(supply_market(public_dir, code, now))
+        supply["flows"] = flow
+    for code, use in uses(supply["goods"], supply["recipes"], act, flow, now.date()).items():
+        supply["goods"][code]["use"] = use
     atomic_write(store, supply)
     atomic_write(public_dir / "supply.json", supply)
     return 1
@@ -2507,7 +2698,7 @@ def main(argv=None):
             files += 1
         files += days
         files += write_supply(args.public_dir, args.output.parent, when,
-                              lambda proc, params: client.call(proc, params, attempts=1))
+                              lambda proc, params: client.call(proc, params, attempts=1), args.archive_dir)
         trade_daily, craft_daily, trade_sales, craft_hours, craft_held = {}, {}, [], {}, {}
         try:
             files += crafters.write_crafters(args.public_dir, output, when, args.archive_dir, daily=craft_daily, hours=craft_hours,
