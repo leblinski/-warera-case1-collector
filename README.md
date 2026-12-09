@@ -4,7 +4,6 @@ Standalone, read-only collector for the 36 Case I equipment categories. Every 10
 commits a write-once daily archive, carries a rolling cache forward in the Actions cache, and
 publishes per-item price files to the VaultEra suite's private feed store, which signed-in
 players read through the suite. Nothing is served publicly.
-Supported by [warerastats.io](https://warerastats.io/).
 
 ## Setup
 
@@ -115,16 +114,8 @@ python collector.py --validate --require-healthy
 `--books-dir` (default `data/books/`) control where the published files, the daily sale
 archive and the order-book history are written.
 
-The default source is `https://gateway.warerastats.io/trpc`. Both the Gateway and
-the official transaction API require an API key for the required data. To explicitly
-use the official source instead:
-
-```sh
-python collector.py --base-url https://api2.warera.io/trpc
-```
-
-Changing sources forces another full history scan; cursors are never shared between
-sources. `--output PATH`, `--max-pages N`, and `--max-seconds N`
+The source is the official API, `https://api2.warera.io/trpc`, which needs an API key
+for the transaction data. `--output PATH`, `--max-pages N`, and `--max-seconds N`
 are available. Use a separate output path for experiments. Missing keys and corrupt
 existing caches cause a nonzero exit without overwriting the cache.
 
@@ -322,9 +313,6 @@ Check the latest Actions run and JSON health fields for ongoing collection statu
 
 Sources checked for protocol/schema compatibility:
 
-- [Gateway documentation](https://gateway.warerastats.io/)
-- [Gateway authentication and routing source](https://github.com/Hattorius/War-Era-Gateway/blob/main/cmd/gateway/main.go)
-- [Gateway transaction pagination source](https://github.com/Hattorius/War-Era-Gateway/blob/main/internal/database/models/transaction.go)
 - [Python client transaction model](https://github.com/WarEraProjects/api-client-py/blob/main/warera/models/transaction.py)
 - [Python client equipment model](https://github.com/WarEraProjects/api-client-py/blob/main/warera/models/inventory.py)
 - [GitHub schedule behavior](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
