@@ -2304,6 +2304,10 @@ def read_share(state, stream, day):
     end = start + timedelta(days=1)
 
     def at(v):
+        # A stretch still open is bounded by the cases stream's markers ({"at": iso, "ids": [...]}),
+        # not bare times.
+        if isinstance(v, dict):
+            v = v.get("at")
         return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
     lost = []
     if state.get("since"):
@@ -2761,8 +2765,11 @@ def main(argv=None):
         except Exception as exc:
             print(f"Recent levels skipped: {exc}", flush=True)
         files += days
-        files += write_supply(args.public_dir, args.output.parent, when,
-                              lambda proc, params: client.call(proc, params, attempts=1), args.archive_dir)
+        try:  # an extra page: its trouble must not cost the market feed its run
+            files += write_supply(args.public_dir, args.output.parent, when,
+                                  lambda proc, params: client.call(proc, params, attempts=1), args.archive_dir)
+        except Exception as exc:
+            print(f"Supply skipped: {exc}", flush=True)
         trade_daily, craft_daily, trade_sales, craft_hours, craft_held = {}, {}, [], {}, {}
         try:
             files += crafters.write_crafters(args.public_dir, output, when, args.archive_dir, daily=craft_daily, hours=craft_hours,
