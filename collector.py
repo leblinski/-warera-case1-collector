@@ -27,6 +27,7 @@ import resting
 import thin
 import crafters
 import daily
+import levels
 import pnl
 import traders
 import updates
@@ -2754,6 +2755,11 @@ def main(argv=None):
         if gear:
             atomic_write(args.public_dir / "gear.json", build_gear_feed(output, gear, history))
             files += 1
+        try:  # each piece's price level over the last few hours, for crafting on recent prices
+            files += levels.write_levels(args.public_dir, output, when, gear, unpack_transaction,
+                                         stale_listing, parse_time, valuation.roll_key)
+        except Exception as exc:
+            print(f"Recent levels skipped: {exc}", flush=True)
         files += days
         files += write_supply(args.public_dir, args.output.parent, when,
                               lambda proc, params: client.call(proc, params, attempts=1), args.archive_dir)
