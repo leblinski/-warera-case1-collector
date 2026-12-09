@@ -1546,6 +1546,66 @@ class SupplyWeek(unittest.TestCase):
             self.assertEqual(c.supply_market(d, "iron", now), {})
 
 
+class SupplyUse(unittest.TestCase):
+    """What is used of each good a day, and what the log says went in and out."""
+    def test_a_raw_good_is_used_by_what_is_refined_from_it(self):
+        from datetime import date
+        goods = {"lead": {"units_per_day": 100.0}, "ammo": {"units_per_day": 10.0}, "lightAmmo": {"units_per_day": 20.0},
+                 "cocain": {"units_per_day": 50.0}, "steel": {"units_per_day": 9.0}, "coca": {"units_per_day": 5.0}}
+        recipes = {"ammo": {"needs": {"lead": 4}}, "lightAmmo": {"needs": {"lead": 1}}, "lead": {"needs": {}}}
+        act = {"pills": [{"day": "2026-12-08", "total": 60}, {"day": "2026-12-09", "total": 3}]}
+        flow = {"steel": {"day": "2026-12-08", "used": 4}}
+        u = c.uses(goods, recipes, act, flow, date(2026, 12, 9))
+        self.assertEqual((u["lead"]["units"], u["lead"]["net"], sorted(u["lead"]["into"])), (60.0, 40.0, ["ammo", "lightAmmo"]))
+        self.assertEqual((u["cocain"]["units"], u["cocain"]["net"], u["cocain"]["how"]), (60, -10.0, "pills taken"))  # yesterday, not today
+        self.assertEqual((u["steel"]["units"], u["steel"]["net"]), (4, None))            # crafts only: no net
+        self.assertNotIn("coca", u)
+
+    def test_the_share_of_a_day_that_was_read(self):
+        state = {"since": "2026-12-02T06:00:00Z",
+                 "gaps": [["dis", "2026-12-03T01:00:00Z", "2026-12-03T03:00:00Z"],
+                          ["dis", "2026-12-03T02:00:00Z", "2026-12-03T04:00:00Z"],     # overlaps: counted once
+                          ["case1", "2026-12-03T05:00:00Z", "2026-12-03T06:00:00Z"],
+                          ["dis", "2026-12-03T23:00:00Z", "2026-12-04T01:00:00Z"]],    # runs over midnight
+                 "open": [{"stream": "dis", "stop": "2026-12-04T10:00:00Z", "from": "2026-12-04T12:00:00Z"}]}
+        self.assertEqual(c.read_share(state, "dis", "2026-12-01"), 0.0)
+        self.assertEqual(c.read_share(state, "dis", "2026-12-02"), 0.75)
+        self.assertAlmostEqual(c.read_share(state, "dis", "2026-12-03"), 20 / 24)
+        self.assertAlmostEqual(c.read_share(state, "case1", "2026-12-03"), 23 / 24)
+        self.assertAlmostEqual(c.read_share(state, "dis", "2026-12-04"), 21 / 24)
+
+    def test_flows_scale_a_day_up_for_what_was_not_read(self):
+        import gzip, tempfile
+        from datetime import date
+        with tempfile.TemporaryDirectory() as d:
+            store = Path(d) / "cases"; store.mkdir()
+            def day(name, dis, craft, c1):
+                with gzip.open(store / f"{name}.json.gz", "wt") as f:
+                    json.dump({"open": {"case1": {"helmet1": {"": c1}}}, "dis": {"helmet1": [1, dis]}, "craft": {"helmet1": [1, craft]}}, f)
+            day("2026-12-01", 100, 300, 10)
+            day("2026-12-08", 300, 200, 40)
+            day("2026-12-09", 9, 9, 9)                                    # today: left out
+            (store / "state.json").write_text(json.dumps({"since": "2026-12-01T00:00:00Z",
+                "gaps": [["dis", "2026-12-08T00:00:00Z", "2026-12-08T12:00:00Z"]]}))
+            f = c.flows(d, date(2026, 12, 9))
+        self.assertEqual([p["day"] for p in f["daily"]], ["2026-12-01", "2026-12-08"])
+        self.assertEqual(f["daily"][1]["scraps_in"], 600)                # half the day read: doubled
+        self.assertEqual(f["scraps"], {"day": "2026-12-08", "made": 600, "used": 200, "net": 400, "made_pct": 500.0,
+                                       "used_pct": -33.3, "week_net": 400, "week_days": 1, "read": 0.5})
+        self.assertEqual((f["case1"]["used"], f["case1"]["used_pct"]), (40, 300.0))
+
+    def test_activity_is_read_at_most_once_an_hour(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
+        calls = []
+        got = {"damage": [{"day": "2026-12-08", "total": 5.0}], "pills": []}
+        a = c.activity(None, now, fetch=lambda: calls.append(1) or dict(got))
+        self.assertEqual(a["damage"], got["damage"])
+        self.assertIs(c.activity({"activity": a}, now + timedelta(minutes=30), fetch=lambda: calls.append(1) or got), a)
+        self.assertEqual(c.activity({"activity": a}, now + timedelta(minutes=90), fetch=lambda: calls.append(1)), a)   # failed: kept
+        self.assertEqual(len(calls), 2)
+
+
 class Recipes(unittest.TestCase):
     def test_read_once_a_day_and_kept(self):
         import tempfile
