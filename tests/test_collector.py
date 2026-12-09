@@ -1573,6 +1573,11 @@ class SupplyUse(unittest.TestCase):
         self.assertAlmostEqual(c.read_share(state, "dis", "2026-12-03"), 20 / 24)
         self.assertAlmostEqual(c.read_share(state, "case1", "2026-12-03"), 23 / 24)
         self.assertAlmostEqual(c.read_share(state, "dis", "2026-12-04"), 21 / 24)
+        # As the cases scan really leaves them: an open stretch bounded by stream markers.
+        state["open"] = [{"stream": "dis", "stop": {"at": "2026-12-04T10:00:00Z", "ids": ["a"]},
+                          "from": {"at": "2026-12-04T12:00:00.125Z", "ids": ["b", "c"]},
+                          "cursor": "x", "opened": "2026-12-04T13:00:00+00:00"}]
+        self.assertAlmostEqual(c.read_share(state, "dis", "2026-12-04"), 21 / 24, places=4)
 
     def test_flows_scale_a_day_up_for_what_was_not_read(self):
         import gzip, tempfile
