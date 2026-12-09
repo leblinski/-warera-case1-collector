@@ -1594,6 +1594,24 @@ class SupplyUse(unittest.TestCase):
                                        "used_pct": -33.3, "week_net": 400, "week_days": 1, "read": 0.5})
         self.assertEqual((f["case1"]["used"], f["case1"]["used_pct"]), (40, 300.0))
 
+    def test_kept_by_buyers_nets_out_flips_over_the_week(self):
+        import gzip, tempfile
+        from datetime import date
+        cols = ["item", "unit_price", "second_of_day", "quantity", "seconds_on_market", "seller", "buyer", "id", "seller_for", "buyer_for"]
+        def day(store, name, sales):
+            with gzip.open(store / f"{name}.json.gz", "wt") as f:
+                json.dump({"columns": cols, "items": ["iron"], "users": ["maker", "flip", "user", "state"], "sales": sales}, f)
+        with tempfile.TemporaryDirectory() as d:
+            store = Path(d) / "trades"; store.mkdir()
+            day(store, "2026-12-07", [[0, 1.0, 10, 100, 1, 0, 1, "a", None, None],      # maker -> flipper 100
+                                      [0, 1.0, 20, 50, 1, 0, 2, "b", None, None]])      # maker -> user 50
+            day(store, "2026-12-08", [[0, 1.0, 10, 80, 1, 1, 2, "c", None, None],       # flipper -> user 80 (kept 20)
+                                      [0, 1.0, 20, 70, 1, 0, 3, "d", None, "c:xx"]])    # maker -> a country 70
+            day(store, "2026-12-09", [[0, 1.0, 10, 999, 1, 0, 2, "e", None, None]])     # today: left out
+            k = c.kept_by_buyers(d, date(2026, 12, 9))
+        self.assertEqual(k["iron"], {"traded": 150.0, "kept": 75.0, "flipped": 40.0, "groups_pct": 23.3, "days": 2, "to": "2026-12-08"})
+        # user kept 130, flipper 20 = 150 over 2 days; flipper bought 100 and sold 80: 80 flipped
+
     def test_activity_is_read_at_most_once_an_hour(self):
         from datetime import datetime, timedelta, timezone
         now = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)

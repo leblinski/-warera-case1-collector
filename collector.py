@@ -2324,6 +2324,56 @@ def read_share(state, stream, day):
     return max(0.0, 1 - missing / 86400)
 
 
+def kept_by_buyers(archive_dir, today, days=7):
+    """Where each good's market volume ended up over the last `days` finished UTC days, net of
+    flipping: {code: {"traded", "kept", "flipped", "groups_pct", "days"}}, units a day.
+    Per player over the whole window, what they bought beyond what they sold is "kept" - it went
+    to someone who did not sell it back, to use or to hold - and what they both bought and sold
+    is "flipped". A side traded for a country or a military unit is not a player's, so those
+    fills count only in "traded" and in "groups_pct", their share of it. From the archived trades
+    (finished days only), divided by the days the archive actually has."""
+    import traders
+    store = Path(archive_dir) / "trades"
+    have = [(today - timedelta(days=back)).isoformat() for back in range(days, 0, -1)]
+    have = [d for d in have if (store / f"{d}.json.gz").exists()]
+    if not have:
+        return {}
+    start = datetime.fromisoformat(have[0] + "T00:00:00+00:00").timestamp()
+    end = datetime.fromisoformat(today.isoformat() + "T00:00:00+00:00").timestamp()
+    now = datetime.fromisoformat(today.isoformat() + "T00:00:00+00:00")
+    traded, groups = defaultdict(float), defaultdict(float)
+    sides = defaultdict(lambda: defaultdict(lambda: [0.0, 0.0]))
+    for t, good, _, qty, seller, buyer in traders.load_fills(archive_dir, {"commodities": {}}, now, days=days):
+        if not start <= t < end:
+            continue
+        traded[good] += qty
+        if seller is None or buyer is None:
+            groups[good] += qty
+        if buyer is not None:
+            sides[good][buyer][0] += qty
+        if seller is not None:
+            sides[good][seller][1] += qty
+    n = len(have)
+    out = {}
+    for good, total in traded.items():
+        per = sides[good].values()
+        out[good] = {"traded": round(total / n, 1),
+                     "kept": round(sum(max(0.0, b - s) for b, s in per) / n, 1),
+                     "flipped": round(sum(min(b, s) for b, s in per) / n, 1),
+                     "groups_pct": round(groups[good] / total * 100, 1) if total else None,
+                     "days": n, "to": have[-1]}
+    return out
+
+
+def market_flow(previous, archive_dir, today):
+    """kept_by_buyers, worked out once a day and kept in the supply file between runs."""
+    kept = (previous or {}).get("market_flow") or {}
+    if kept.get("day") == today.isoformat() and kept.get("goods"):
+        return kept
+    goods = kept_by_buyers(archive_dir, today)
+    return {"day": today.isoformat(), "goods": goods} if goods else kept
+
+
 def uses(goods, recipes, act, flow, today):
     """Each good's use a day, where anything records it: {code: {"units", "how", "net"}}.
     A raw good is used by refining - the units a day of every good made from it, times the input
@@ -2504,6 +2554,14 @@ def write_supply(public_dir, data_dir, now, call=None, archive_dir=None, fetch_a
         supply["flows"] = flow
     for code, use in uses(supply["goods"], supply["recipes"], act, flow, now.date()).items():
         supply["goods"][code]["use"] = use
+    mf = market_flow(previous, archive_dir, now.date()) if archive_dir else {}
+    if mf:
+        supply["market_flow"] = mf
+        for code, m in (mf.get("goods") or {}).items():
+            if code in supply["goods"]:
+                supply["goods"][code]["market"] = m
+            elif code in (supply.get("flows") or {}):
+                supply["flows"][code]["market"] = m
     atomic_write(store, supply)
     atomic_write(public_dir / "supply.json", supply)
     return 1
