@@ -343,6 +343,14 @@ class HeldPriceTest(unittest.TestCase):
         self.assertEqual(px['jet|attack=249,criticalChance=44'][:2], [470.0, 0])
         self.assertEqual(px['jet|attack=250,criticalChance=41'][:2], [450.5, 1])   # unpriced: the level
 
+    def test_stash_gets_thirty_days(self):
+        from types import SimpleNamespace
+        old, older = crafters._hk(NOW - timedelta(days=20)), crafters._hk(NOW - timedelta(days=40))
+        led = SimpleNamespace(held={'aaaa02': {'boots5|dodge=30': [[old, 180.0, 'c'], [older, 170.0, 'c']]}}, orphan={})
+        rows = crafters.holdings(led, {}, {}, NOW)['02']['players']['aaaa02']
+        self.assertEqual([r[3] for r in rows], [1])                                # the 20-day piece, not the 40-day one
+        self.assertEqual(rows[0][4], old)
+
 
 if __name__ == '__main__':
     unittest.main()
