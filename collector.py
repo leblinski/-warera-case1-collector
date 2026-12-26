@@ -27,6 +27,7 @@ import resting
 import thin
 import crafters
 import daily
+import fighting
 import levels
 import pnl
 import traders
@@ -128,6 +129,11 @@ USER_NAME_REFRESH_DAYS = 14
 # are re-read each run, so every name is at most a few days past its refresh window.
 USER_NAME_SWEEP = 50
 USER_NAME_SWEEP_SECONDS = 30
+# Fighters (battle loot, gear worn out) who never trade are not in the ranking above, so their
+# country stays unknown and fighting.json counts them under "none". After the traders, a few of
+# them per run, busiest first; at the hourly schedule that names a few hundred a day.
+FIGHTER_NAMES_PER_RUN = 30
+FIGHTER_NAMES_SECONDS = 15
 # An order priced far away from the item is not a position, it is a placeholder. One unit of
 # fish at 999999 outweighed every real order in the game when weighted by notional.
 OFF_MARKET_BAND = 2.0
@@ -1048,7 +1054,7 @@ def name_candidates(payload):
     return [uid for uid, _ in sorted(weight.items(), key=lambda kv: (-kv[1], kv[0]))]
 
 
-def collect_user_names(client, payload, previous, now):
+def collect_user_names(client, payload, previous, now, fighters=()):
     """Put a player's name to the id every order and every fill carries.
 
     The game shows both sides of a trade by name and the API will too, one account per call:
@@ -1096,6 +1102,23 @@ def collect_user_names(client, payload, previous, now):
         else:
             # not answered: keep the name, move it to the back of the queue
             users[uid] = {**users[uid], "fetched_at": stamp(now)}
+    started, asked = time.monotonic(), 0
+    for uid in fighters:
+        if asked >= FIGHTER_NAMES_PER_RUN or time.monotonic() - started >= FIGHTER_NAMES_SECONDS:
+            break
+        remaining = (client.deadline - time.monotonic()) if getattr(client, "deadline", None) is not None else None
+        if remaining is not None and remaining < 30:
+            break
+        if (users.get(uid) or {}).get("country"):
+            continue
+        asked += 1
+        try:
+            raw = client.call("user.getUserLite", {"userId": uid}, attempts=1)
+        except (CollectionError, ApiError):
+            continue
+        name = raw.get("username") if isinstance(raw, dict) else None
+        if isinstance(name, str) and name:
+            users[uid] = {"username": name, "country": raw.get("country"), "fetched_at": stamp(now)}
     return users
 
 
@@ -1145,7 +1168,7 @@ def collect_commodities(client, previous, now):
     return result
 
 
-def collect(client, previous=None, now=None, max_pages=1000):
+def collect(client, previous=None, now=None, max_pages=1000, fighters=()):
     # Use the exact precision written to JSON so weighted summaries recompute identically.
     now = parse_time(stamp(now or utcnow()))
     previous = previous or {}
@@ -1154,7 +1177,7 @@ def collect(client, previous=None, now=None, max_pages=1000):
     results = collect_market(client, manifest, previous.get("categories", {}), now, max_pages)
     collect_commodity_trades_all(client, commodities, now)
     users = collect_user_names(client, {"commodities": commodities, "categories": results},
-                               previous.get("users", {}), now)
+                               previous.get("users", {}), now, fighters=fighters)
     for code, row in results.items():
         print(f"{code}: {row['status']}, {row['transaction_count']} cached, {row['pages_fetched']} shared pages", flush=True)
     for code, row in commodities.items():
@@ -2743,7 +2766,12 @@ def main(argv=None):
             if previous["source"]["base_url"] != args.base_url:
                 print(f"Base changed to {args.base_url}; the history carries over.", flush=True)
         client = Client(args.base_url, api_key, max_seconds=args.max_seconds)
-        output = collect(client, previous, max_pages=args.max_pages)
+        try:  # fighters with no country yet, for the name lookups after the traders
+            fighters = fighting.unnamed(args.archive_dir, (previous or {}).get("users") or {}, utcnow())
+        except Exception as exc:
+            print(f"Fighter names skipped: {exc}", flush=True)
+            fighters = []
+        output = collect(client, previous, max_pages=args.max_pages, fighters=fighters)
         validate(output)
         atomic_write(args.output, output)
         # The snapshot is appended before the publication reads it, so the served history
@@ -2796,6 +2824,10 @@ def main(argv=None):
                                        budget=max(60, min(300, spare)) if spare is not None else None)
         except Exception as exc:
             print(f"Cases skipped: {exc}", flush=True)
+        try:  # battle loot and gear worn out in battle, by country and day
+            files += fighting.write_fighting(args.public_dir, args.archive_dir, output, when)
+        except Exception as exc:
+            print(f"Fighting table skipped: {exc}", flush=True)
         try:  # how resting orders fare by good (price reaching them, others stepping in front), daily
             files += reach.write_reach(args.public_dir, args.archive_dir, args.books_dir, when)
         except Exception as exc:
