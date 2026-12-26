@@ -791,6 +791,25 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(users['gone']['username'], 'anon_X')
         self.assertEqual(users['fresh']['username'], 'Kept')
 
+    def test_fighters_get_a_few_lookups_after_the_traders(self):
+        """Fighters who never trade are named a few per run, busiest first, and only if their
+        country is still unknown."""
+        asked = []
+
+        class Named(FullClient):
+            def call(self, procedure, params=None, attempts=4, timeout=None):
+                if procedure == 'user.getUserLite':
+                    asked.append((params or {}).get('userId'))
+                    return {'username': 'f_' + params['userId'], 'country': 'uk'}
+                return super().call(procedure, params, attempts)
+
+        known = {'old': {'username': 'Old', 'country': 'fr', 'fetched_at': c.stamp(NOW)}}
+        many = ['old'] + [f'f{i}' for i in range(c.FIGHTER_NAMES_PER_RUN + 10)]
+        users = c.collect_user_names(Named(), {}, known, NOW, fighters=many)
+        self.assertEqual(asked, many[1:c.FIGHTER_NAMES_PER_RUN + 1])
+        self.assertEqual(users['f0']['country'], 'uk')
+        self.assertEqual(users['old']['country'], 'fr')
+
     def test_a_placeholder_order_does_not_outrank_every_real_account(self):
         """One unit of fish parked at 999999 outweighed the whole game when the ranking
         weighed orders by notional, and it would have been named first every run."""
