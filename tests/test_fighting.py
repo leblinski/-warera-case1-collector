@@ -44,7 +44,8 @@ class Fighting(unittest.TestCase):
                     "zed": {"lc": {"helmet4": 2}},
                 }})
             body = fighting.build(root, {**PAY, "commodities": {**PAY["commodities"], "knife": {"price": 0.5}}}, GEAR, NOW)
-        self.assertEqual(len(body["days"]), fighting.DAYS)
+        self.assertEqual(body["days"][0], "2026-12-13")             # from the start date, not 30 days back
+        self.assertEqual(body["days"][-1], "2026-12-26")
         self.assertEqual(body["columns"], fighting.COLUMNS)
         uk = body["countries"]["uk"][-1]
         self.assertEqual(uk[:2], [2, 3])                 # two looters, three items
@@ -52,8 +53,29 @@ class Fighting(unittest.TestCase):
         self.assertEqual(uk[3:5], [1, 2])                # only ann's helmets were worn out
         self.assertAlmostEqual(uk[5], 60.0)
         self.assertAlmostEqual(uk[6], 108 * 0.1)
+        self.assertEqual(uk[7], 1)                       # ann wore out purple: one active war build
+        self.assertAlmostEqual(uk[8], 60.0 - 108 * 0.1)  # tier 4, after scrap
+        self.assertEqual(uk[9:11], [0.0, 0.0])
         self.assertNotIn("fr", body["countries"])
         self.assertEqual(body["countries"]["none"][-1][:3], [1, 2, 60.0])
+
+    def test_casual_gear_is_not_counted_as_a_war_build(self):
+        with tempfile.TemporaryDirectory() as root:
+            day_file(root, "2026-12-26", {"players": {
+                "ann": {"dr": {"knife": {"": [3, 6.0]}}},                                   # tier 1 only
+                "bob": {"dr": {"tank": {"": [1, 162.0]}, "knife": {"": [1, 2.0]}}},         # a tank is tier 5
+            }})
+            uk = fighting.build(root, PAY, {**GEAR, "tank": {"level": 40.0}}, NOW)["countries"]["uk"][-1]
+        self.assertEqual(uk[3], 2)
+        self.assertEqual(uk[7], 1)
+        self.assertAlmostEqual(uk[9], 40.0 - 16.2)
+        self.assertAlmostEqual(uk[8], 0.0)
+
+    def test_thirty_days_once_past_the_start(self):
+        with tempfile.TemporaryDirectory() as root:
+            body = fighting.build(root, PAY, GEAR, datetime(2027, 3, 1, tzinfo=timezone.utc))
+        self.assertEqual(len(body["days"]), fighting.DAYS)
+        self.assertEqual(body["days"][-1], "2027-03-01")
 
     def test_unnamed_lists_busiest_fighters_without_a_country(self):
         with tempfile.TemporaryDirectory() as root:
