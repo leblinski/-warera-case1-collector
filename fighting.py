@@ -16,6 +16,13 @@ the market did.
 Players count for the country they are in now (users.json). Those not named yet are summed under
 "none"; unnamed() lists the busiest of them, so the name lookups can reach them in later runs.
 
+Purple, yellow and red gear (tiers 4, 5 and 6, armour and weapons alike) is what war builds fight
+in; casual players wear tiers 1 to 3. So top_wearers counts the players who wore out a piece of
+tier 4 or above that day, a day-by-day count of active war builds, and t4/t5/t6_net is the gold
+those tiers cost after the scraps the game gives back.
+
+The days run from START, or from DAYS ago once that is later.
+
 public/fighting.json, rewritten every run:
   {"generated_at", "days": [day, ...], "columns": COLUMNS,
    "countries": {country_id or "none": [[...COLUMNS], ...one row per day]}}
@@ -26,15 +33,18 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 from cases import _load_day, gear_value, tier_of
 
-DAYS = 14
+DAYS = 30
+START = date(2026, 12, 13)
+TOP = 4   # purple and above
 ARMOUR = ("helmet", "chest", "pants", "boots", "gloves")
 WEAPONS = ("knife", "gun", "rifle", "sniper", "tank", "jet")
-COLUMNS = ["looters", "loot_items", "loot_value", "wearers", "worn_items", "worn_value", "worn_scrap_value"]
+COLUMNS = ["looters", "loot_items", "loot_value", "wearers", "worn_items", "worn_value", "worn_scrap_value",
+           "top_wearers", "t4_net", "t5_net", "t6_net"]
 UNNAMED_DAYS = 2
 UNNAMED_LIMIT = 500
 
@@ -67,12 +77,14 @@ def _loot_prices(day, com, gear):
 
 
 def player_day(p, loot_price, gear, scrap_price, cache):
-    """[loot_items, loot_value, worn_items, worn_value, worn_scrap_value] for one player's day."""
+    """loot_items, loot_value, worn_items, worn_value, worn_scrap_value and {tier: net gold} for
+    tiers 4 to 6, for one player's day."""
     lc = p.get("lc") or {}
     ln = sum(lc.values())
     lv = sum(n * (loot_price.get(code) or 0.0) for code, n in lc.items())
-    wn, wv, ws = 0, 0.0, 0.0
+    wn, wv, ws, top = 0, 0.0, 0.0, {}
     for code, rolls in (p.get("dr") or {}).items():
+        t = tier_of(code) or 0
         for roll, (n, sc) in rolls.items():
             if not worn_out(code, n, sc):
                 continue
@@ -82,7 +94,9 @@ def player_day(p, loot_price, gear, scrap_price, cache):
             wn += n
             wv += n * (cache[k] or 0.0)
             ws += sc * scrap_price
-    return ln, lv, wn, wv, ws
+            if t >= TOP:
+                top[t] = top.get(t, 0.0) + n * (cache[k] or 0.0) - sc * scrap_price
+    return ln, lv, wn, wv, ws, top
 
 
 def build(archive_dir, payload, gear, now, days=DAYS):
@@ -90,8 +104,9 @@ def build(archive_dir, payload, gear, now, days=DAYS):
     com = payload.get("commodities") or {}
     scrap = float((com.get("scraps") or {}).get("price") or 0.0)
     store = Path(archive_dir) / "cases"
-    first = (now - timedelta(days=days - 1)).date()
-    names = [(first + timedelta(days=i)).isoformat() for i in range(days)]
+    last = now.date()
+    first = max(START, last - timedelta(days=days - 1))
+    names = [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
     out, cache = {}, {}
     for i, day in enumerate(names):
         if not (store / f"{day}.json.gz").exists():
@@ -101,17 +116,22 @@ def build(archive_dir, payload, gear, now, days=DAYS):
         for pid, p in (d.get("players") or {}).items():
             if not p.get("lc") and not p.get("dr"):
                 continue
-            ln, lv, wn, wv, ws = player_day(p, price, gear, scrap, cache)
+            ln, lv, wn, wv, ws, top = player_day(p, price, gear, scrap, cache)
             if not ln and not wn:
                 continue
             cid = (users.get(pid) or {}).get("country") or "none"
-            row = out.setdefault(cid, [[0, 0, 0.0, 0, 0, 0.0, 0.0] for _ in names])[i]
+            row = out.setdefault(cid, [[0, 0, 0.0, 0, 0, 0.0, 0.0, 0, 0.0, 0.0, 0.0] for _ in names])[i]
             if ln:
                 row[0] += 1; row[1] += ln; row[2] += lv
             if wn:
                 row[3] += 1; row[4] += wn; row[5] += wv; row[6] += ws
+            if top:
+                row[7] += 1
+                for t, v in top.items():
+                    row[4 + t] += v
     return {"generated_at": now.isoformat(), "days": names, "columns": COLUMNS,
-            "countries": {cid: [[r[0], r[1], round(r[2], 2), r[3], r[4], round(r[5], 2), round(r[6], 2)] for r in rows]
+            "countries": {cid: [[r[0], r[1], round(r[2], 2), r[3], r[4], round(r[5], 2), round(r[6], 2),
+                                 r[7], round(r[8], 2), round(r[9], 2), round(r[10], 2)] for r in rows]
                           for cid, rows in sorted(out.items())}}
 
 
