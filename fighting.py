@@ -21,11 +21,17 @@ in; casual players wear tiers 1 to 3. So top_wearers counts the players who wore
 tier 4 or above that day, a day-by-day count of active war builds, and t4/t5/t6_net is the gold
 those tiers cost after the scraps the game gives back.
 
+tiers sums every player's day, game-wide, by the highest armour tier (1 to 6) they wore out that day:
+how many such player-days, the battle gear they wore out (pieces and value) and their loot (items
+and value). Players who wore out no armour are left out of it. It shows what loot comes back on
+cheap gear against dear gear. Totals only, no players.
+
 The days run from START, or from DAYS ago once that is later.
 
 public/fighting.json, rewritten every run:
   {"generated_at", "days": [day, ...], "columns": COLUMNS,
-   "countries": {country_id or "none": [[...COLUMNS], ...one row per day]}}
+   "countries": {country_id or "none": [[...COLUMNS], ...one row per day]},
+   "tier_columns": TIER_COLUMNS, "tiers": [[[...TIER_COLUMNS] for tiers 1 to 6], ...one per day]}
 Nothing here can fail a run.
 """
 from __future__ import annotations
@@ -45,6 +51,7 @@ ARMOUR = ("helmet", "chest", "pants", "boots", "gloves")
 WEAPONS = ("knife", "gun", "rifle", "sniper", "tank", "jet")
 COLUMNS = ["looters", "loot_items", "loot_value", "wearers", "worn_items", "worn_value", "worn_scrap_value",
            "top_wearers", "t4_net", "t5_net", "t6_net"]
+TIER_COLUMNS = ["players", "worn_items", "worn_value", "loot_items", "loot_value"]
 UNNAMED_DAYS = 2
 UNNAMED_LIMIT = 500
 
@@ -77,12 +84,12 @@ def _loot_prices(day, com, gear):
 
 
 def player_day(p, loot_price, gear, scrap_price, cache):
-    """loot_items, loot_value, worn_items, worn_value, worn_scrap_value and {tier: net gold} for
-    tiers 4 to 6, for one player's day."""
+    """loot_items, loot_value, worn_items, worn_value, worn_scrap_value, {tier: net gold} for
+    tiers 4 to 6, and the highest armour tier worn out (0 for none), for one player's day."""
     lc = p.get("lc") or {}
     ln = sum(lc.values())
     lv = sum(n * (loot_price.get(code) or 0.0) for code, n in lc.items())
-    wn, wv, ws, top = 0, 0.0, 0.0, {}
+    wn, wv, ws, top, arm = 0, 0.0, 0.0, {}, 0
     for code, rolls in (p.get("dr") or {}).items():
         t = tier_of(code) or 0
         for roll, (n, sc) in rolls.items():
@@ -93,10 +100,12 @@ def player_day(p, loot_price, gear, scrap_price, cache):
                 cache[k] = gear_value(gear, code, roll)
             wn += n
             wv += n * (cache[k] or 0.0)
+            if code[:-1] in ARMOUR and t > arm:
+                arm = t
             ws += sc * scrap_price
             if t >= TOP:
                 top[t] = top.get(t, 0.0) + n * (cache[k] or 0.0) - sc * scrap_price
-    return ln, lv, wn, wv, ws, top
+    return ln, lv, wn, wv, ws, top, arm
 
 
 def build(archive_dir, payload, gear, now, days=DAYS):
@@ -108,6 +117,7 @@ def build(archive_dir, payload, gear, now, days=DAYS):
     first = max(START, last - timedelta(days=days - 1))
     names = [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
     out, cache = {}, {}
+    tiers = [[[0, 0, 0.0, 0, 0.0] for _ in range(6)] for _ in names]
     for i, day in enumerate(names):
         if not (store / f"{day}.json.gz").exists():
             continue
@@ -116,9 +126,12 @@ def build(archive_dir, payload, gear, now, days=DAYS):
         for pid, p in (d.get("players") or {}).items():
             if not p.get("lc") and not p.get("dr"):
                 continue
-            ln, lv, wn, wv, ws, top = player_day(p, price, gear, scrap, cache)
+            ln, lv, wn, wv, ws, top, arm = player_day(p, price, gear, scrap, cache)
             if not ln and not wn:
                 continue
+            if 1 <= arm <= 6:
+                tr = tiers[i][arm - 1]
+                tr[0] += 1; tr[1] += wn; tr[2] += wv; tr[3] += ln; tr[4] += lv
             cid = (users.get(pid) or {}).get("country") or "none"
             row = out.setdefault(cid, [[0, 0, 0.0, 0, 0, 0.0, 0.0, 0, 0.0, 0.0, 0.0] for _ in names])[i]
             if ln:
@@ -132,7 +145,9 @@ def build(archive_dir, payload, gear, now, days=DAYS):
     return {"generated_at": now.isoformat(), "days": names, "columns": COLUMNS,
             "countries": {cid: [[r[0], r[1], round(r[2], 2), r[3], r[4], round(r[5], 2), round(r[6], 2),
                                  r[7], round(r[8], 2), round(r[9], 2), round(r[10], 2)] for r in rows]
-                          for cid, rows in sorted(out.items())}}
+                          for cid, rows in sorted(out.items())},
+            "tier_columns": TIER_COLUMNS,
+            "tiers": [[[r[0], r[1], round(r[2], 2), r[3], round(r[4], 2)] for r in day] for day in tiers]}
 
 
 def unnamed(archive_dir, users, now, days=UNNAMED_DAYS, limit=UNNAMED_LIMIT):

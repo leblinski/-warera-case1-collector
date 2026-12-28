@@ -59,6 +59,28 @@ class Fighting(unittest.TestCase):
         self.assertNotIn("fr", body["countries"])
         self.assertEqual(body["countries"]["none"][-1][:3], [1, 2, 60.0])
 
+    def test_tiers_by_the_highest_armour_worn_out_game_wide(self):
+        gear = {**GEAR, "helmet2": {"rolls": {"armor=10": {"price": 2.0}}, "level": 5.0}}
+        with tempfile.TemporaryDirectory() as root:
+            day_file(root, "2026-12-26", {
+                "loot": {"knife": {"": 9}},
+                "players": {
+                    # helmets of tier 2 and 4: counts under tier 4, both pieces in its gear
+                    "ann": {"lc": {"knife": 4}, "dr": {"helmet4": {"armor=40": [1, 54.0]}, "helmet2": {"armor=10": [1, 6.0]}}},
+                    "bob": {"lc": {"knife": 1}, "dr": {"helmet2": {"armor=10": [2, 12.0]}}},
+                    "cat": {"lc": {"knife": 4}, "dr": {"knife": {"": [1, 2.0]}}},       # a weapon only: no armour tier
+                    "zed": {"dr": {"helmet2": {"armor=10": [1, 6.0]}}},                 # unnamed still counts game-wide
+                }})
+            body = fighting.build(root, {**PAY, "commodities": {**PAY["commodities"], "knife": {"price": 0.5}}}, gear, NOW)
+        self.assertEqual(body["tier_columns"], fighting.TIER_COLUMNS)
+        self.assertEqual(len(body["tiers"]), len(body["days"]))
+        day = body["tiers"][-1]
+        self.assertEqual(len(day), 6)
+        self.assertEqual(day[3], [1, 2, 32.0, 4, 2.0])          # ann: tier 4, two pieces, 30 + 2 gold, 4 knives
+        self.assertEqual(day[1], [2, 3, 6.0, 1, 0.5])           # bob and zed: tier 2
+        self.assertEqual([r[0] for r in day], [0, 2, 0, 1, 0, 0])
+        self.assertEqual(body["tiers"][0], [[0, 0, 0.0, 0, 0.0]] * 6)
+
     def test_casual_gear_is_not_counted_as_a_war_build(self):
         with tempfile.TemporaryDirectory() as root:
             day_file(root, "2026-12-26", {"players": {
