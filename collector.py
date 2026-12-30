@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import bisect
 import copy
 import gzip
 import json
@@ -1341,7 +1342,42 @@ def age_minutes(stamped, now):
     return max(0, round((now - parse_time(stamped)).total_seconds() / 60))
 
 
-def build_flow(payload, now=None):
+def fill_sides(rows, series):
+    """Which side started each fill: a buyer taking a listing ("b") or a seller filling a
+    standing buy order ("s"). The game's record names both parties but not whose order was
+    waiting, so this is the usual estimate (Lee and Ready): a fill above the mid of the last
+    book read before it was bought, below it sold; at the mid, or with no book read, it goes
+    by the price move from the good's previous fill, up bought and down sold, and an unmoved
+    price keeps the previous fill's side. Returns {id(row): "b" | "s"}; fills it cannot place
+    (the good's first fill, at the mid, with no book) are left out."""
+    stamps = [s for s, _ in series]
+    out, by_code = {}, {}
+    for r in rows:
+        by_code.setdefault(r["code"], []).append(r)
+    for code, mine in by_code.items():
+        mine.sort(key=lambda r: r["t"])
+        last_price, last_side = None, None
+        for r in mine:
+            price = r["gold"] / r["qty"] if r["qty"] else None
+            if price is None:
+                continue
+            side = None
+            i = bisect.bisect_right(stamps, r["t"]) - 1
+            mid = series[i][1].get(code) if i >= 0 else None
+            if mid:
+                if price > mid * (1 + 1e-9):
+                    side = "b"
+                elif price < mid * (1 - 1e-9):
+                    side = "s"
+            if side is None and last_price is not None:
+                side = "b" if price > last_price else "s" if price < last_price else last_side
+            if side:
+                out[id(r)] = side
+            last_price, last_side = price, side or last_side
+    return out
+
+
+def build_flow(payload, now=None, books_dir=None):
     """What is clearing, how fast, and whose money is behind it - as one small file.
 
     The trade shards hold every fill and come to thirteen megabytes across the twenty-three
@@ -1351,6 +1387,13 @@ def build_flow(payload, now=None):
     """
     now = now or parse_time(payload["generated_at"])
     rows = flow_rows(payload, now)
+    # Bought and sold: each fill against the book read just before it (fill_sides).
+    series = []
+    if books_dir is not None:
+        since = now - timedelta(hours=max(FLOW_WINDOWS) + 1)
+        days = {since.date() + timedelta(days=n) for n in range((now.date() - since.date()).days + 1)}
+        series = snapshot_mids(books_dir, now, max(FLOW_WINDOWS) + 1, days)
+    sides = fill_sides(rows, series)
     whales = {}
     ranked, accounts = [], {}
     for pct in FLOW_PERCENTILES:
@@ -1373,7 +1416,10 @@ def build_flow(payload, now=None):
             slice_ = [r for r in mine if r["t"] >= since]
             windows[str(hours)] = {"gold": round(sum(r["gold"] for r in slice_), 3),
                                    "units": sum(r["qty"] for r in slice_),
-                                   "fills": len(slice_)}
+                                   "fills": len(slice_),
+                                   # units a buyer took from listings / sold into buy orders
+                                   "bought": sum(r["qty"] for r in slice_ if sides.get(id(r)) == "b"),
+                                   "sold": sum(r["qty"] for r in slice_ if sides.get(id(r)) == "s")}
         # Against the history actually held: a good first collected an hour ago has an hour
         # of rows, and dividing those by forty-eight would read as a market on fire.
         # Today's VWAP, from 00:00 UTC: the reference the page's Setup reading measures the
@@ -1915,7 +1961,7 @@ def publish(payload, public_dir, archive_dir, books_dir, now, gear=None):
     atomic_write(public_dir / "commodities.json", build_commodities(payload, build_trend(books_dir, now)))
     atomic_write(public_dir / "books.json", build_book_history(books_dir, now))
     atomic_write(public_dir / "users.json", build_users(payload))
-    atomic_write(public_dir / "flow.json", build_flow(payload, now))
+    atomic_write(public_dir / "flow.json", build_flow(payload, now, books_dir))
     written = 6
     for code, category in payload["categories"].items():
         atomic_write(public_dir / "prices" / f"{code}.json",

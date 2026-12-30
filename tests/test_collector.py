@@ -866,6 +866,30 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(steel['windows']['6']['fills'], 1)
         self.assertLessEqual(steel['span_hours'], max(c.FLOW_WINDOWS))
 
+    def test_fills_are_split_into_bought_and_sold_against_the_book_before_them(self):
+        """A fill above the mid of the last book read before it was bought, below it sold; at
+        the mid or with no book it follows the price move from the fill before."""
+        t0 = NOW - timedelta(hours=1)
+        series = [(t0 - timedelta(minutes=5), {"steel": 1.0})]
+        row = lambda m, price, qty=10: {"code": "steel", "t": t0 + timedelta(minutes=m), "gold": price * qty, "qty": qty}
+        rows = [row(0, 1.02), row(1, 0.98), row(2, 1.00), row(3, 1.00)]
+        sides = c.fill_sides(rows, series)
+        self.assertEqual([sides.get(id(r)) for r in rows], ["b", "s", "b", "b"])
+        # no book read yet: the first fill cannot be placed, then the tick rule takes over
+        bare = [row(0, 1.0), row(1, 1.1), row(2, 1.05), row(3, 1.05)]
+        sides = c.fill_sides(bare, [])
+        self.assertEqual([sides.get(id(r)) for r in bare], [None, "b", "s", "s"])
+
+    def test_the_flow_summary_counts_bought_and_sold_units(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            payload = c.collect(FullClient(), now=NOW)
+        with tempfile.TemporaryDirectory() as books:
+            flow = c.build_flow(payload, NOW, books)
+        w = flow['goods']['steel']['windows']['48']
+        self.assertIn('bought', w)
+        self.assertIn('sold', w)
+        self.assertLessEqual(w['bought'] + w['sold'], w['units'])
+
     def test_the_flow_summary_dates_the_fills_apart_from_the_file(self):
         """Prices and the book are re-read every run; fills are read a few goods at a time.
         So the file's own timestamp is the freshness of half of what it carries, and a
