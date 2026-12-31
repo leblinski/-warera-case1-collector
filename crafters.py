@@ -400,7 +400,8 @@ def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=Non
 # ---- The ledger ----------------------------------------------------------------------------
 LEDGER_V = 7                         # 3: by craft time, from the game's craft log; 4: pieces from cases and bought too; 5: newest first; 6: unrolled dismantles newest first too; 7: aimed share, 30 days, crafts before rolls were logged
 LEDGER_LAG = timedelta(hours=2)      # an hour is final this long after it ends
-PIECE_DAYS = 8                       # pieces held this long show on the Stash
+PIECE_DAYS = 8                       # an unrolled dismantle takes a piece held this long; unmatched sales kept this long
+SHOW_DAYS = 30                       # pieces held this long are published for the Stash (its 8 / 30 day switch)
 KEEP_DAYS = LONG_DAYS + 1            # pieces and their results kept this long, for the 30-day table
 NO_ROLL = "?"                        # a craft logged without its rolls (2-5 Dec 2026)
 AIM_DAYS = 30
@@ -1003,7 +1004,7 @@ def holdings(led, gear, sells, now):
     sells in: seconds, the rolls' own median or the item's, null if unknown. And "orphans": {pid: {"code|rolls":
     [hour, ...]}}, their sales and dismantles in those days that took no piece they were seen to get."""
     out = {c: {"players": {}, "px": {}} for c in HELD_SHARDS}
-    keep = _hk(now - timedelta(days=PIECE_DAYS))
+    keep = _hk(now - timedelta(days=SHOW_DAYS))
     for pid, keys in led.held.items():
         shard = out.get(pid[-2:].lower())
         if shard is None:
@@ -1053,7 +1054,7 @@ def write_held(public_dir, led, gear, payload, now):
     folder.mkdir(parents=True, exist_ok=True)
     shards = holdings(led, gear, sell_times(payload, now), now)
     for c, body in shards.items():
-        body = {"generated_at": now.isoformat(), "days": PIECE_DAYS,
+        body = {"generated_at": now.isoformat(), "days": SHOW_DAYS,
                 "columns": ["code", "rolls", "source", "pieces", "first_hour", "last_hour", "cost", "each"],
                 "px_columns": ["price", "by_level", "sells_in_seconds"], **body}
         tmp = folder / f"{c}.json.tmp"
