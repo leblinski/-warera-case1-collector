@@ -898,6 +898,29 @@ class CollectorTests(unittest.TestCase):
         later = c.build_scrap(payload, NOW + timedelta(days=30))
         self.assertEqual(sum(r["sales"] for r in later["rarities"].values()), 0)
 
+    def test_the_scrap_summary_prices_each_sale_against_the_scrap_bid_of_its_time(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            payload = c.collect(FullClient(), now=NOW)
+        bare = c.build_scrap(payload, NOW)
+        self.assertTrue(all(not r["then"] for r in bare["rarities"].values()))
+        self.assertTrue(all(row[3] is None for r in bare["rarities"].values() for row in r["recent"]))
+        with tempfile.TemporaryDirectory() as books:
+            # a reading every hour through the week, the bid 0.25 throughout
+            for h in range(c.SCRAP_WINDOW_HOURS + 2, -1, -1):
+                at = NOW - timedelta(hours=h)
+                path = Path(books) / f"{at.date().isoformat()}.jsonl"
+                with path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps({"t": c.stamp(at), "scraps": {"b": [[0.25, 100]], "a": [[0.26, 100]]}}) + "\n")
+            scrap = c.build_scrap(payload, NOW, books)
+        self.assertGreater(scrap["bids"], 0)
+        for rarity, row in scrap["rarities"].items():
+            self.assertEqual(sum(n for _, _, n in row["then"]), row["sales"])
+            self.assertEqual(sum(h[0] for h in row["hours"]), row["sales"])
+            self.assertEqual(sum(i[1] for i in row["items"]), row["sales"])
+            self.assertTrue(all(b == 0.25 for _, b, _ in row["then"]))
+            self.assertTrue(all(r[3] == 0.25 for r in row["recent"]))
+            self.assertEqual(sum(h[1] for h in row["hours"]), sum(i[4] for i in row["items"]))
+
     def test_the_flow_summary_counts_bought_and_sold_units(self):
         with contextlib.redirect_stdout(io.StringIO()):
             payload = c.collect(FullClient(), now=NOW)
