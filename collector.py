@@ -1250,7 +1250,45 @@ SCRAP_YIELDS = {"common": 6, "uncommon": 18, "rare": 54, "epic": 162, "legendary
 SCRAP_WINDOW_HOURS, SCRAP_RECENT_HOURS, SCRAP_RECENT_KEEP = 168, 24, 40
 
 
-def build_scrap(payload, now=None):
+SCRAP_BID_GAP_HOURS = 2   # a sale with no book reading this close before it has no bid of its own
+
+
+def scrap_bids(books_dir, now, oldest_hours, code="scraps"):
+    """The best bid for scraps at every captured snapshot, oldest first: [(time, bid)].
+
+    Read from the full captures rather than the served history, which reaches back three
+    days where a week of gear sales needs seven."""
+    books_dir = Path(books_dir) if books_dir is not None else None
+    if books_dir is None or not books_dir.exists():
+        return []
+    cutoff = now - timedelta(hours=oldest_hours + 1)
+    out = []
+    for path in sorted(books_dir.glob("*.jsonl")):
+        try:
+            day = datetime.strptime(path.stem, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if day < cutoff - timedelta(days=1) or day > now:
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip() or f'"{code}"' not in line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                raise CollectionError("Book history file holds a line that is not JSON")
+            stamped = parse_time(row.get("t"))
+            if stamped < cutoff or stamped > now:
+                continue
+            sides = row.get(code)
+            bid = isinstance(sides, dict) and (sides.get("b") or [[None]])[0][0]
+            if bid:
+                out.append((stamped, round(number(bid), 3)))
+    out.sort(key=lambda row: row[0])
+    return out
+
+
+def build_scrap(payload, now=None, books_dir=None):
     """For buying gear to dismantle: each rarity's sale prices over the last week, and its
     cheapest sales of the last day.
 
@@ -1260,15 +1298,34 @@ def build_scrap(payload, now=None):
     (to three significant figures, which keeps a week of epics to a few hundred pairs and is
     within half a percent of any price), from which a reader
     works out how many sold under any scrap price, and by how much. Prices are what sellers
-    listed; the buyer's own market tax comes on top and is the reader's to add."""
+    listed; the buyer's own market tax comes on top and is the reader's to add.
+
+    With the book captures, each sale also carries the scrap bid of the last snapshot before
+    it (within SCRAP_BID_GAP_HOURS), so a reader can judge it against the scrap price of its
+    own time rather than today's: "then" is [unit_price, bid_then, count]; each recent row
+    gains its bid then; "items" is every piece's [name, sales, median, lowest, under], under
+    counting sales at or below their scraps' worth then (before tax); "hours" is, by UTC
+    hour of the sale, [sales, under] for the sales with a bid then."""
     now = now or parse_time(payload["generated_at"])
     since, recent_since = now - timedelta(hours=SCRAP_WINDOW_HOURS), now - timedelta(hours=SCRAP_RECENT_HOURS)
+    bids = scrap_bids(books_dir, now, SCRAP_WINDOW_HOURS)
+    times = [row[0] for row in bids]
+    gap = timedelta(hours=SCRAP_BID_GAP_HOURS)
+
+    def bid_then(sold):
+        i = bisect.bisect_right(times, sold) - 1
+        return bids[i][1] if i >= 0 and sold - times[i] <= gap else None
+
     prices = {r: {} for r in SCRAP_YIELDS}
+    then = {r: {} for r in SCRAP_YIELDS}
     recent = {r: [] for r in SCRAP_YIELDS}
+    items = {r: {} for r in SCRAP_YIELDS}
+    hours = {r: [[0, 0] for _ in range(24)] for r in SCRAP_YIELDS}
     for code, category in payload["categories"].items():
         rarity = category.get("rarity")
         if rarity not in SCRAP_YIELDS:
             continue
+        scraps = SCRAP_YIELDS[rarity]
         for stored in category.get("transactions") or []:
             tx = unpack_transaction(stored, code)
             if not tx["eligible_for_comps"] or tx["unit_price"] is None:
@@ -1279,16 +1336,31 @@ def build_scrap(payload, now=None):
             price = round(tx["unit_price"], 3)
             bucket = float(f"{price:.3g}")
             prices[rarity][bucket] = prices[rarity].get(bucket, 0) + 1
+            b = bid_then(sold)
+            under = b is not None and price <= scraps * b
+            if b is not None:
+                then[rarity][(bucket, b)] = then[rarity].get((bucket, b), 0) + 1
+                hours[rarity][sold.hour][0] += 1
+                hours[rarity][sold.hour][1] += int(under)
+            row = items[rarity].setdefault(category["name"], [[], 0])
+            row[0].append(price)
+            row[1] += int(under)
             if sold >= recent_since:
-                recent[rarity].append([category["name"], price, int((now - sold).total_seconds() // 60)])
+                recent[rarity].append([category["name"], price, int((now - sold).total_seconds() // 60), b])
     out = {}
     for rarity, scraps in SCRAP_YIELDS.items():
         cheapest = sorted(recent[rarity], key=lambda row: (row[1], row[2]))[:SCRAP_RECENT_KEEP]
+        pieces = [[name, len(ps), round(statistics.median(ps), 3), min(ps), under]
+                  for name, (ps, under) in items[rarity].items()]
+        pieces.sort(key=lambda row: (-row[1], row[0]))
         out[rarity] = {"scraps": scraps, "sales": sum(prices[rarity].values()),
                        "prices": [[p, n] for p, n in sorted(prices[rarity].items())],
-                       "recent": cheapest}
+                       "then": [[p, b, n] for (p, b), n in sorted(then[rarity].items())],
+                       "recent": cheapest, "items": pieces, "hours": hours[rarity]}
     return {"schema_version": SCHEMA_VERSION, "generated_at": payload["generated_at"],
-            "window_hours": SCRAP_WINDOW_HOURS, "recent_hours": SCRAP_RECENT_HOURS, "rarities": out}
+            "window_hours": SCRAP_WINDOW_HOURS, "recent_hours": SCRAP_RECENT_HOURS,
+            "bids": len(bids), "bid_range": [min(b for _, b in bids), max(b for _, b in bids)] if bids else None,
+            "rarities": out}
 
 
 def build_summary(payload):
@@ -2007,7 +2079,7 @@ def publish(payload, public_dir, archive_dir, books_dir, now, gear=None):
     atomic_write(public_dir / "books.json", build_book_history(books_dir, now))
     atomic_write(public_dir / "users.json", build_users(payload))
     atomic_write(public_dir / "flow.json", build_flow(payload, now, books_dir))
-    atomic_write(public_dir / "scrap.json", build_scrap(payload, now))
+    atomic_write(public_dir / "scrap.json", build_scrap(payload, now, books_dir))
     written = 7
     for code, category in payload["categories"].items():
         atomic_write(public_dir / "prices" / f"{code}.json",
