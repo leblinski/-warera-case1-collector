@@ -880,6 +880,24 @@ class CollectorTests(unittest.TestCase):
         sides = c.fill_sides(bare, [])
         self.assertEqual([sides.get(id(r)) for r in bare], [None, "b", "s", "s"])
 
+    def test_the_scrap_summary_buckets_a_weeks_gear_prices_by_rarity(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            payload = c.collect(FullClient(), now=NOW)
+        scrap = c.build_scrap(payload, NOW)
+        self.assertEqual(set(scrap["rarities"]), set(c.SCRAP_YIELDS))
+        total = 0
+        for rarity, row in scrap["rarities"].items():
+            self.assertEqual(row["scraps"], c.SCRAP_YIELDS[rarity])
+            self.assertEqual(row["sales"], sum(n for _, n in row["prices"]))
+            self.assertEqual([p for p, _ in row["prices"]], sorted(p for p, _ in row["prices"]))
+            self.assertEqual([r[1] for r in row["recent"]], sorted(r[1] for r in row["recent"]))
+            self.assertLessEqual(len(row["recent"]), c.SCRAP_RECENT_KEEP)
+            total += row["sales"]
+        self.assertGreater(total, 0)
+        # nothing older than the week is counted
+        later = c.build_scrap(payload, NOW + timedelta(days=30))
+        self.assertEqual(sum(r["sales"] for r in later["rarities"].values()), 0)
+
     def test_the_flow_summary_counts_bought_and_sold_units(self):
         with contextlib.redirect_stdout(io.StringIO()):
             payload = c.collect(FullClient(), now=NOW)
