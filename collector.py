@@ -1246,6 +1246,51 @@ def build_shard(code, category, payload, valued=None):
             "rolls": rolls, "summary": category["rolls"], "sales": rows}
 
 
+SCRAP_YIELDS = {"common": 6, "uncommon": 18, "rare": 54, "epic": 162, "legendary": 486, "mythic": 1458}
+SCRAP_WINDOW_HOURS, SCRAP_RECENT_HOURS, SCRAP_RECENT_KEEP = 168, 24, 40
+
+
+def build_scrap(payload, now=None):
+    """For buying gear to dismantle: each rarity's sale prices over the last week, and its
+    cheapest sales of the last day.
+
+    Dismantling yields a fixed number of scraps per rarity, so whether a piece was worth
+    breaking depends only on its price against the scrap price, which moves. The prices are
+    therefore published raw rather than judged here: per rarity, [unit_price, count] pairs
+    (to three significant figures, which keeps a week of epics to a few hundred pairs and is
+    within half a percent of any price), from which a reader
+    works out how many sold under any scrap price, and by how much. Prices are what sellers
+    listed; the buyer's own market tax comes on top and is the reader's to add."""
+    now = now or parse_time(payload["generated_at"])
+    since, recent_since = now - timedelta(hours=SCRAP_WINDOW_HOURS), now - timedelta(hours=SCRAP_RECENT_HOURS)
+    prices = {r: {} for r in SCRAP_YIELDS}
+    recent = {r: [] for r in SCRAP_YIELDS}
+    for code, category in payload["categories"].items():
+        rarity = category.get("rarity")
+        if rarity not in SCRAP_YIELDS:
+            continue
+        for stored in category.get("transactions") or []:
+            tx = unpack_transaction(stored, code)
+            if not tx["eligible_for_comps"] or tx["unit_price"] is None:
+                continue
+            sold = parse_time(tx["sold_at"])
+            if sold < since or sold > now:
+                continue
+            price = round(tx["unit_price"], 3)
+            bucket = float(f"{price:.3g}")
+            prices[rarity][bucket] = prices[rarity].get(bucket, 0) + 1
+            if sold >= recent_since:
+                recent[rarity].append([category["name"], price, int((now - sold).total_seconds() // 60)])
+    out = {}
+    for rarity, scraps in SCRAP_YIELDS.items():
+        cheapest = sorted(recent[rarity], key=lambda row: (row[1], row[2]))[:SCRAP_RECENT_KEEP]
+        out[rarity] = {"scraps": scraps, "sales": sum(prices[rarity].values()),
+                       "prices": [[p, n] for p, n in sorted(prices[rarity].items())],
+                       "recent": cheapest}
+    return {"schema_version": SCHEMA_VERSION, "generated_at": payload["generated_at"],
+            "window_hours": SCRAP_WINDOW_HOURS, "recent_hours": SCRAP_RECENT_HOURS, "rarities": out}
+
+
 def build_summary(payload):
     """Every item's roll statistics with no sale rows: one small fetch answers any price."""
     return {"schema_version": SCHEMA_VERSION, "generated_at": payload["generated_at"],
@@ -1962,7 +2007,8 @@ def publish(payload, public_dir, archive_dir, books_dir, now, gear=None):
     atomic_write(public_dir / "books.json", build_book_history(books_dir, now))
     atomic_write(public_dir / "users.json", build_users(payload))
     atomic_write(public_dir / "flow.json", build_flow(payload, now, books_dir))
-    written = 6
+    atomic_write(public_dir / "scrap.json", build_scrap(payload, now))
+    written = 7
     for code, category in payload["categories"].items():
         atomic_write(public_dir / "prices" / f"{code}.json",
                      build_shard(code, category, payload, (gear or {}).get(code)))
