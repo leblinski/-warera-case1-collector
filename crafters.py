@@ -109,6 +109,18 @@ def scrap_n(t):
     return 6 * 3 ** (t - 1)
 
 
+def _worn_count(code, n, scraps):
+    """How many of n pieces dismantled together were worn out in battle: the game dismantles those
+    itself for a third of the scrap a player's own dismantle gives (2 x 3^(t-1) against 2 x 3^t, as
+    fighting.py). 0 when the scrap fits no split."""
+    t, _ = craft_piece(code)
+    if not t or not n:
+        return 0
+    low, high = 2 * 3 ** (t - 1), scrap_n(t)
+    w = (n * high - scraps) / (high - low)
+    return int(round(w)) if abs(w - round(w)) < 1e-6 and 0 <= round(w) <= n else 0
+
+
 def steel_n(t):
     return 2 ** (t - 1)
 
@@ -398,7 +410,7 @@ def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=Non
 
 
 # ---- The ledger ----------------------------------------------------------------------------
-LEDGER_V = 7                         # 3: by craft time, from the game's craft log; 4: pieces from cases and bought too; 5: newest first; 6: unrolled dismantles newest first too; 7: aimed share, 30 days, crafts before rolls were logged
+LEDGER_V = 8                         # 8: worn-out crafted pieces kept apart (worn); 3: by craft time, from the game's craft log; 4: pieces from cases and bought too; 5: newest first; 6: unrolled dismantles newest first too; 7: aimed share, 30 days, crafts before rolls were logged
 LEDGER_LAG = timedelta(hours=2)      # an hour is final this long after it ends
 PIECE_DAYS = 8                       # pieces held this long show on the Stash
 KEEP_DAYS = LONG_DAYS + 1            # pieces and their results kept this long, for the 30-day table
@@ -452,10 +464,12 @@ class Ledger:
         self.made = st.get("made", {})
         self.seen = st.get("seen", {})
         self.orphan = st.get("orphan", {})   # {pid: {"code|rolls": [hour, ...]}}: sold or dismantled, held by nothing
+        self.worn = st.get("worn", {})       # {pid: {craft hour: [["code|rolls", scrap value], ...]}}: crafted, worn out in battle
 
     def state(self):
         return {"v": LEDGER_V, "watermark": self.watermark, "price": self.price, "lots": self.lots, "gear": self.gear,
-                "pending": self.pending, "held": self.held, "made": self.made, "seen": self.seen, "orphan": self.orphan}
+                "pending": self.pending, "held": self.held, "made": self.made, "seen": self.seen, "orphan": self.orphan,
+                "worn": self.worn}
 
     def _take(self, pid, good, qty, fallback):
         spent, q = 0.0, qty
@@ -592,12 +606,36 @@ class Ledger:
                 if e[0] != "d":
                     continue
                 _, code, roll, n, scraps = e
-                for _ in range(n):
+                worn = _worn_count(code, n, scraps)
+                for i in range(n):
                     got = self._out(pid, code, roll, hk) or self._out(pid, code, NO_ROLL, hk)
                     if not got:
                         self._orphan(pid, code, roll, hk)
                     if got and got[2] == "c":
-                        m = self._made(pid, got[0]); m[4] += 1; m[5] += scraps / n * (self.price["scraps"] or 0.0); m[6] += got[1]
+                        sv = scraps / n * (self.price["scraps"] or 0.0)
+                        m = self._made(pid, got[0]); m[4] += 1; m[5] += sv; m[6] += got[1]
+                        if i < worn and roll != NO_ROLL:
+                            self.worn.setdefault(pid, {}).setdefault(got[0], []).append([f"{code}|{roll}", round(sv, 4)])
+
+    def kept_by_day(self, pid, start, gear):
+        """What the crafted pieces that were kept, not sold, add by craft day at today's price for
+        their rolls: the ones still held (value against cost) and the ones worn out in battle (value
+        in place of the scrap the game gave back, which made counts as a dismantle). Unpriced: nothing."""
+        out = {}
+        for h, rows in self.worn.get(pid, {}).items():
+            if h >= start:
+                for key, sv in rows:
+                    val = _value(gear, *key.split("|", 1))
+                    if val is not None:
+                        out[h[:10]] = out.get(h[:10], 0.0) + val - sv
+        for key, rows in self.held.get(pid, {}).items():
+            val = _value(gear, *key.split("|", 1))
+            if val is None:
+                continue
+            for row in rows:
+                if row[0] >= start and (len(row) < 3 or row[2] == "c"):
+                    out[row[0][:10]] = out.get(row[0][:10], 0.0) + val - row[1]
+        return out
 
     def summary(self, pid, start, gear):
         s = {"crafted": 0, "sold": 0, "revenue": 0.0, "cost": 0.0, "dis": 0, "dis_value": 0.0, "dis_cost": 0.0,
@@ -625,6 +663,10 @@ class Ledger:
             self.made[pid] = {h: [round(x, 4) for x in v] for h, v in self.made[pid].items() if h >= keep}
             if not self.made[pid]:
                 del self.made[pid]
+        for pid in list(self.worn):
+            self.worn[pid] = {h: v for h, v in self.worn[pid].items() if h >= keep}
+            if not self.worn[pid]:
+                del self.worn[pid]
         for pid in list(self.held):
             for key in list(self.held[pid]):
                 rows = [x for x in self.held[pid][key] if x[0] >= keep]
@@ -906,7 +948,9 @@ def build_long(archive_dir, payload, now, led=None, gear=None, days=LONG_DAYS, d
     time, from the ledger, as the 7-day table; the days before it (until they leave the window)
     still from gear sold (score), in each row's "before_log" [revenue, materials, result, pieces]
     and added into its totals. `daily`, when given, gets each crafter's result by day: by craft
-    day from the log, by day sold before it."""
+    day from the log, by day sold before it. Unlike the table, it also counts the crafted pieces kept:
+    still held, or worn out in battle, at today's price for their rolls (Ledger.kept_by_day), so
+    gear crafted to fight in shows what it was worth, not only the bad rolls dismantled."""
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     since = midnight - timedelta(days=days)
     window = _archived(archive_dir, since.date().isoformat(), midnight.date().isoformat())
@@ -950,6 +994,8 @@ def build_long(archive_dir, payload, now, led=None, gear=None, days=LONG_DAYS, d
             for h, v in (led.made.get(pid, {}) if led else {}).items():
                 if h >= first:
                     per[h[:10]] = per.get(h[:10], 0.0) + v[2] - v[3] + v[5] - v[6]
+            for d, v in (led.kept_by_day(pid, first, gear) if led else {}).items():
+                per[d] = per.get(d, 0.0) + v
             for d, v in early_daily.get(pid, {}).items():
                 per[d] = per.get(d, 0.0) + v
             daily[pid] = per
