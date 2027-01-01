@@ -410,7 +410,7 @@ def build(payload, now, archive_dir=None, hours=None, ledger_file=None, gear=Non
 
 
 # ---- The ledger ----------------------------------------------------------------------------
-LEDGER_V = 8                         # 8: worn-out crafted pieces kept apart (worn); 3: by craft time, from the game's craft log; 4: pieces from cases and bought too; 5: newest first; 6: unrolled dismantles newest first too; 7: aimed share, 30 days, crafts before rolls were logged
+LEDGER_V = 7                         # worn-out crafted pieces (worn) are kept from Jan 2027 on without a new version: a rebuild outruns the job; 3: by craft time, from the game's craft log; 4: pieces from cases and bought too; 5: newest first; 6: unrolled dismantles newest first too; 7: aimed share, 30 days, crafts before rolls were logged
 LEDGER_LAG = timedelta(hours=2)      # an hour is final this long after it ends
 PIECE_DAYS = 8                       # pieces held this long show on the Stash
 KEEP_DAYS = LONG_DAYS + 1            # pieces and their results kept this long, for the 30-day table
