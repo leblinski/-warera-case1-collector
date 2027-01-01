@@ -1,5 +1,6 @@
 """Profit day by day, summed by country: trading (realised, by the day of the sale) and crafting
-(each piece by the day it was crafted, as the crafting table; before 2 Dec 2026, gear sold that
+(each piece by the day it was crafted, as the crafting table, plus the pieces kept - still held or
+worn out in battle - at today's price for their rolls; before 2 Dec 2026, gear sold that
 day against what its steel and scrap cost), over the last 30 days.
 
 Per country rather than per player so the file stays small; a page sums countries into

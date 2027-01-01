@@ -322,6 +322,31 @@ class CraftersOverTime(unittest.TestCase):
             self.assertEqual({k: round(v) for k, v in daily['ann'].items()}, {'2026-12-06': round(200 - COST)})
             self.assertEqual(body['craft_log_from'], crafters.CRAFT_LOG_FROM)
 
+    def test_the_daily_figure_counts_kept_and_worn_out_pieces_at_their_price(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World(d)
+            w.steel.append(buy('steel', 48, 2.0, 50)); w.scraps.append(buy('scraps', 1458, 0.25, 50))
+            for code, a in (('boots5', 4), ('gloves5', 5), ('helmet5', 6)):      # three slots: not aimed
+                w.craft(code, {'armor': a}, 48)
+            w.gear.append(sale('boots5', {'armor': 4}, 200.0, 5))
+            w.craft('gloves5', {'armor': 5}, 6, kind='dis', scraps=162)     # worn out: a third of 486
+            w.scraps.append(buy('scraps', 1, 0.25, 6))
+            w.run()
+            led = crafters.ledger(w.arch, w.payload(), NOW, w.arch / 'ledger.json')
+            gear = {'gloves5': {'rolls': {'armor=5': {'price': 150.0}}}, 'helmet5': {'rolls': {'armor=6': {'price': 250.0}}}}
+            daily = {}
+            body = crafters.build_long(w.arch, w.payload(), NOW, led, gear, daily=daily)
+            ann = {r[0]: dict(zip(body['columns'], r)) for r in body['crafters']}['ann']
+            self.assertEqual(ann['result'], round(200 - COST + 162 * 0.25 - COST))          # the table: as before
+            # the day: sold 200, worn out worth 150, held worth 250, each against its cost
+            self.assertEqual(round(daily['ann']['2026-12-06']), round(200 + 150 + 250 - 3 * COST))
+
+    def test_worn_out_pieces_are_told_from_dismantles_by_their_scrap(self):
+        self.assertEqual(crafters._worn_count('boots5', 1, 162), 1)
+        self.assertEqual(crafters._worn_count('boots5', 1, 486), 0)
+        self.assertEqual(crafters._worn_count('boots5', 3, 162 + 2 * 486), 1)
+        self.assertEqual(crafters._worn_count('boots5', 2, 100), 0)
+
 
 
 
